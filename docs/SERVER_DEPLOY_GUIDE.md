@@ -8,6 +8,8 @@ Deploy AionUi WebUI on headless Linux servers — cloud VMs, Kubernetes Pods, an
 
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
+- [Docker Deployment (Offline Image Transfer)](#docker-deployment-offline-image-transfer)
+- [Production Recipe (Node 22 + Claude Built-In)](#production-recipe-node-22--claude-built-in)
 - [Virtual Display (Xvfb)](#virtual-display-xvfb)
 - [Service Management Script](#service-management-script)
 - [Remote Access](#remote-access)
@@ -21,7 +23,9 @@ Deploy AionUi WebUI on headless Linux servers — cloud VMs, Kubernetes Pods, an
 
 - Linux x86_64 (Ubuntu 20.04+ / Debian 11+ recommended)
 - At least 2GB RAM
-- AionUi `.deb` package from [Releases](https://github.com/iOfficeAI/AionUi/releases)
+- Either:
+  - AionUi `.deb` package from [Releases](https://github.com/iOfficeAI/AionUi/releases), or
+  - Docker installed on the target server for standalone WebUI container deployment
 
 ---
 
@@ -37,6 +41,271 @@ sudo apt-get install -f  # Fix missing dependencies
 ```
 
 > **Container note**: If you encounter dependency errors for `libegl1` / `libgles2` (common with NVIDIA runtime in containers), use `dpkg --force-all -i` to force install.
+
+---
+
+## Docker Deployment (Offline Image Transfer)
+
+Use this flow when you want to build the image locally, upload it to a server, and run it without pulling from a registry.
+
+### What This Image Runs
+
+The container runs the standalone AionUi WebUI server, not the Electron desktop app:
+
+- No Xvfb required
+- Default port: `3000`
+- Persistent data directory inside the container: `/data`
+
+### 1. Build the Image Locally
+
+From the project root:
+
+```bash
+docker build -t aionui:latest .
+```
+
+### 2. Export the Image
+
+```bash
+docker save -o aionui-latest.tar aionui:latest
+gzip aionui-latest.tar
+```
+
+This produces `aionui-latest.tar.gz`, which is convenient for transfer and backup.
+
+### 3. Upload the Archive to the Server
+
+```bash
+scp aionui-latest.tar.gz user@YOUR_SERVER_IP:/opt/aionui/
+```
+
+### 4. Load the Image on the Server
+
+```bash
+cd /opt/aionui
+gunzip -c aionui-latest.tar.gz | docker load
+```
+
+If you keep the tar uncompressed, use:
+
+```bash
+docker load -i aionui-latest.tar
+```
+
+### 5. Prepare the Persistent Data Directory
+
+```bash
+mkdir -p /opt/aionui/data
+```
+
+This directory stores the database, user configuration, and logs.
+
+### 6. Run the Container
+
+```bash
+docker run -d \
+  --name aionui \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -e PORT=3000 \
+  -e NODE_ENV=production \
+  -e ALLOW_REMOTE=true \
+  -e DATA_DIR=/data \
+  -e LOGS_DIR=/data/logs \
+  -v /opt/aionui/data:/data \
+  aionui:latest
+```
+
+Then open:
+
+```text
+http://YOUR_SERVER_IP:3000
+```
+
+### 7. Check Logs and Stop/Start
+
+```bash
+docker logs -f aionui
+docker restart aionui
+docker stop aionui
+docker start aionui
+```
+
+On first startup, check the logs for the initial admin credentials or QR login link.
+
+### 8. Upgrade with a New Offline Image
+
+After uploading a newer `aionui-latest.tar.gz`:
+
+```bash
+gunzip -c aionui-latest.tar.gz | docker load
+docker rm -f aionui
+docker run -d \
+  --name aionui \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -e PORT=3000 \
+  -e NODE_ENV=production \
+  -e ALLOW_REMOTE=true \
+  -e DATA_DIR=/data \
+  -e LOGS_DIR=/data/logs \
+  -v /opt/aionui/data:/data \
+  aionui:latest
+```
+
+As long as `/opt/aionui/data` is kept, user data survives container replacement.
+
+---
+
+## Production Recipe (Node 22 + Claude Built-In)
+
+This is the final flow that was verified in production for the WebUI container with:
+
+- `bun` inside the runtime image
+- `Node 22` inside the runtime image
+- `Claude Code` inside the runtime image
+- `@zed-industries/claude-agent-acp@0.21.0` inside the runtime image
+
+This avoids depending on a host-mounted Node.js installation. It is the recommended path when:
+
+- the server cannot install Node 22 directly
+- Claude ACP fails with `Node.js v18.x is too old`
+- you want a repeatable offline deployment
+
+### Runtime Requirements in `Dockerfile`
+
+The runtime image should use `node:22-slim` and install the required tools globally:
+
+```dockerfile
+FROM node:22-slim AS runtime
+WORKDIR /app
+
+RUN npm install -g bun @anthropic-ai/claude-code @zed-industries/claude-agent-acp@0.21.0
+```
+
+This is the key difference from the earlier workaround that mounted `/opt/nodejs` from the host.
+
+### Local Build
+
+From the repository root:
+
+```bash
+docker build -t aionui:latest .
+```
+
+Optional local verification before export:
+
+```bash
+docker run --rm --entrypoint sh aionui:latest -lc \
+  'node --version && npm --version && npx --version && claude --version && bun --version'
+```
+
+Expected outcome:
+
+- `node` is `v22.x`
+- `claude` is available
+- `bun` is available
+
+### Export the Image
+
+```bash
+docker save aionui:latest | gzip -1 > /tmp/aionui-latest-node22-claude.tar.gz
+ls -lh /tmp/aionui-latest-node22-claude.tar.gz
+```
+
+### Upload to the Server
+
+```bash
+scp /tmp/aionui-latest-node22-claude.tar.gz root@YOUR_SERVER_IP:/tmp/aionui-latest-node22-claude.tar.gz
+```
+
+### Prepare Server Directories
+
+```bash
+ssh root@YOUR_SERVER_IP 'mkdir -p /tmp/aionui /tmp/aionui/data /tmp/aionui/gemini'
+```
+
+### Load the Image on the Server
+
+```bash
+ssh root@YOUR_SERVER_IP 'docker load -i /tmp/aionui-latest-node22-claude.tar.gz'
+```
+
+### Replace the Running Container
+
+This is the exact runtime shape that was verified:
+
+- host port: `3038`
+- container port: `3000`
+- persistent app data: `/tmp/aionui/data -> /data`
+- Gemini auth cache: `/tmp/aionui/gemini -> /root/.gemini`
+- Claude auth cache: `/root/.claude -> /root/.claude`
+- npm cache: `/root/.npm -> /root/.npm`
+
+```bash
+ssh root@YOUR_SERVER_IP "
+  docker rm -f aionui || true
+  docker run -d -i \
+    --name aionui \
+    --restart unless-stopped \
+    -p 3038:3000 \
+    -e PORT=3000 \
+    -e NODE_ENV=production \
+    -e ALLOW_REMOTE=true \
+    -e DATA_DIR=/data \
+    -e LOGS_DIR=/data/logs \
+    -v /tmp/aionui/data:/data \
+    -v /tmp/aionui/gemini:/root/.gemini \
+    -v /root/.claude:/root/.claude \
+    -v /root/.npm:/root/.npm \
+    aionui:latest
+"
+```
+
+Important:
+
+- Do **not** mount `/opt/nodejs` anymore for Claude ACP
+- Do **not** override `PATH` to a host Node installation
+- Keep `/root/.claude` mounted so Claude login state survives container replacement
+
+### Post-Deployment Verification
+
+Check runtime versions inside the container:
+
+```bash
+ssh root@YOUR_SERVER_IP "
+  docker exec aionui sh -lc \
+  'node --version && npm --version && npx --version && claude --version && bun --version'
+"
+```
+
+Check the service:
+
+```bash
+ssh root@YOUR_SERVER_IP 'curl -I --max-time 20 http://127.0.0.1:3038'
+ssh root@YOUR_SERVER_IP 'docker ps --filter name=aionui'
+ssh root@YOUR_SERVER_IP 'docker logs --tail 120 aionui'
+```
+
+Expected outcome:
+
+- `node` is `v22.x`
+- container status is `Up`
+- `curl` returns `HTTP/1.1 200 OK`
+- the old Claude ACP error `Node.js v18.x is too old` no longer appears
+
+### Quick Repeat Checklist
+
+For future upgrades, repeat only these steps:
+
+1. Update `Dockerfile` if needed.
+2. Build locally: `docker build -t aionui:latest .`
+3. Export: `docker save aionui:latest | gzip -1 > /tmp/aionui-latest-node22-claude.tar.gz`
+4. Upload to the server with `scp`
+5. `docker load` on the server
+6. `docker rm -f aionui`
+7. Re-run the verified `docker run` command above
+8. Verify with `docker exec`, `curl`, and `docker logs`
 
 ---
 
@@ -338,6 +607,160 @@ sudo apt-get install -f  # 修复依赖
 ```
 
 > **容器环境**：若遇到 `libegl1` / `libgles2` 依赖错误（常见于 NVIDIA 运行时），可用 `dpkg --force-all -i` 强制安装。
+
+## 生产可复用流程（内置 Node 22 + Claude）
+
+这是这次已经验证通过的最终上线方案，适用于：
+
+- 服务器宿主机本身装不了 Node 22
+- Docker 容器里要直接使用 Claude Code
+- 之前出现过 `Node.js v18.x is too old for Claude ACP bridge`
+
+最终思路是：
+
+- 在 `aionui` 运行时镜像里直接内置 `Node 22`
+- 在同一个运行时镜像里直接内置 `bun`
+- 在同一个运行时镜像里直接内置 `Claude Code`
+- 在同一个运行时镜像里直接内置 `@zed-industries/claude-agent-acp@0.21.0`
+
+这样就不再依赖宿主机的 `/opt/nodejs`。
+
+### 1. Dockerfile 运行时要求
+
+运行时镜像需要类似下面这段：
+
+```dockerfile
+FROM node:22-slim AS runtime
+WORKDIR /app
+
+RUN npm install -g bun @anthropic-ai/claude-code @zed-industries/claude-agent-acp@0.21.0
+```
+
+### 2. 本地构建镜像
+
+在仓库根目录执行：
+
+```bash
+docker build -t aionui:latest .
+```
+
+建议先在本地验证容器内版本：
+
+```bash
+docker run --rm --entrypoint sh aionui:latest -lc \
+  'node --version && npm --version && npx --version && claude --version && bun --version'
+```
+
+预期结果：
+
+- `node` 是 `v22.x`
+- `claude` 可执行
+- `bun` 可执行
+
+### 3. 本地导出压缩包
+
+```bash
+docker save aionui:latest | gzip -1 > /tmp/aionui-latest-node22-claude.tar.gz
+ls -lh /tmp/aionui-latest-node22-claude.tar.gz
+```
+
+### 4. 上传到服务器
+
+```bash
+scp /tmp/aionui-latest-node22-claude.tar.gz root@YOUR_SERVER_IP:/tmp/aionui-latest-node22-claude.tar.gz
+```
+
+### 5. 服务器准备目录
+
+```bash
+ssh root@YOUR_SERVER_IP 'mkdir -p /tmp/aionui /tmp/aionui/data /tmp/aionui/gemini'
+```
+
+### 6. 服务器导入镜像
+
+```bash
+ssh root@YOUR_SERVER_IP 'docker load -i /tmp/aionui-latest-node22-claude.tar.gz'
+```
+
+### 7. 替换线上容器
+
+这是本次最终上线成功的运行命令：
+
+```bash
+ssh root@YOUR_SERVER_IP "
+  docker rm -f aionui || true
+  docker run -d -i \
+    --name aionui \
+    --restart unless-stopped \
+    -p 3038:3000 \
+    -e PORT=3000 \
+    -e NODE_ENV=production \
+    -e ALLOW_REMOTE=true \
+    -e DATA_DIR=/data \
+    -e LOGS_DIR=/data/logs \
+    -v /tmp/aionui/data:/data \
+    -v /tmp/aionui/gemini:/root/.gemini \
+    -v /root/.claude:/root/.claude \
+    -v /root/.npm:/root/.npm \
+    aionui:latest
+"
+```
+
+这套挂载的含义：
+
+- `/tmp/aionui/data:/data`
+  持久化 AionUi 数据
+- `/tmp/aionui/gemini:/root/.gemini`
+  持久化 Gemini 登录信息
+- `/root/.claude:/root/.claude`
+  复用并持久化 Claude Code 登录信息
+- `/root/.npm:/root/.npm`
+  保留 npm 缓存
+
+注意：
+
+- 不要再挂载宿主机 `/opt/nodejs`
+- 不要再手工覆盖 `PATH=/opt/nodejs/bin:...`
+- 这次的 Node 22、Claude、ACP bridge 都在镜像内部
+
+### 8. 上线后验收
+
+验证容器内部版本：
+
+```bash
+ssh root@YOUR_SERVER_IP "
+  docker exec aionui sh -lc \
+  'node --version && npm --version && npx --version && claude --version && bun --version'
+"
+```
+
+验证服务可访问：
+
+```bash
+ssh root@YOUR_SERVER_IP 'curl -I --max-time 20 http://127.0.0.1:3038'
+ssh root@YOUR_SERVER_IP 'docker ps --filter name=aionui'
+ssh root@YOUR_SERVER_IP 'docker logs --tail 120 aionui'
+```
+
+预期结果：
+
+- `node` 是 `v22.x`
+- `docker ps` 看到 `aionui` 状态为 `Up`
+- `curl` 返回 `HTTP/1.1 200 OK`
+- 日志里不再出现 `Node.js v18.x is too old for Claude ACP bridge`
+
+### 9. 下次快速照做
+
+以后按下面顺序重复即可：
+
+1. 修改并确认 `Dockerfile`
+2. 本地构建：`docker build -t aionui:latest .`
+3. 本地导出：`docker save aionui:latest | gzip -1 > /tmp/aionui-latest-node22-claude.tar.gz`
+4. 上传服务器：`scp ...`
+5. 服务器导入：`docker load -i ...`
+6. 删除旧容器：`docker rm -f aionui`
+7. 执行上面的固定 `docker run` 命令
+8. 用 `docker exec`、`curl`、`docker logs` 做验收
 
 ## 虚拟显示 (Xvfb)
 
