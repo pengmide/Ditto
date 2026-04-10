@@ -439,9 +439,9 @@ func decodeOpenAIContentPartsForAnthropic(content any) []OpenAIChatCompletionCon
 }
 
 func decodeSingleOpenAIContentPart(value any) OpenAIChatCompletionContentPart {
-	part, ok := value.(OpenAIChatCompletionContentPart)
+	typedPart, ok := value.(OpenAIChatCompletionContentPart)
 	if ok {
-		return part
+		return typedPart
 	}
 
 	data, err := json.Marshal(value)
@@ -449,12 +449,12 @@ func decodeSingleOpenAIContentPart(value any) OpenAIChatCompletionContentPart {
 		return OpenAIChatCompletionContentPart{}
 	}
 
-	var part OpenAIChatCompletionContentPart
-	if err := json.Unmarshal(data, &part); err != nil {
+	var decodedPart OpenAIChatCompletionContentPart
+	if err := json.Unmarshal(data, &decodedPart); err != nil {
 		return OpenAIChatCompletionContentPart{}
 	}
 
-	return part
+	return decodedPart
 }
 
 func decodeAnthropicContentBlocks(content any) []anthropicContentBlockParam {
@@ -483,9 +483,9 @@ func decodeAnthropicContentBlocks(content any) []anthropicContentBlockParam {
 }
 
 func decodeSingleAnthropicContentBlock(value any) anthropicContentBlockParam {
-	block, ok := value.(anthropicContentBlockParam)
+	typedBlock, ok := value.(anthropicContentBlockParam)
 	if ok {
-		return block
+		return typedBlock
 	}
 
 	data, err := json.Marshal(value)
@@ -493,12 +493,12 @@ func decodeSingleAnthropicContentBlock(value any) anthropicContentBlockParam {
 		return anthropicContentBlockParam{}
 	}
 
-	var block anthropicContentBlockParam
-	if err := json.Unmarshal(data, &block); err != nil {
+	var decodedBlock anthropicContentBlockParam
+	if err := json.Unmarshal(data, &decodedBlock); err != nil {
 		return anthropicContentBlockParam{}
 	}
 
-	return block
+	return decodedBlock
 }
 
 func decodeAnthropicMessageResponse(response AnthropicMessage) anthropicMessageResponsePayload {

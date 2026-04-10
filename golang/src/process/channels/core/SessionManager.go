@@ -17,6 +17,7 @@ import (
 
 	commonutils "ditto-golang/src/common/utils"
 	channels "ditto-golang/src/process/channels"
+	database "ditto-golang/src/process/services/database"
 )
 
 const sessionManagerDefaultMaxAgeMs int64 = 24 * 60 * 60 * 1000
@@ -504,7 +505,12 @@ func sessionManagerSafeGetDatabase() (_ any, err error) {
 }
 
 func sessionManagerGetDatabase() any {
-	panic(sessionManagerTodo("wire process/services/database/export.GetDatabase()"))
+	currentDatabase, err := database.GetDatabase()
+	if err != nil {
+		panic(err)
+	}
+
+	return currentDatabase
 }
 
 func sessionManagerDecodeResultData[T any](result any) (T, bool, error) {

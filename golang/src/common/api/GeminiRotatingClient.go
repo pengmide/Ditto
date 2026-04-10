@@ -29,13 +29,6 @@ import (
 
 const geminiDefaultModel = "gemini-1.5-flash"
 
-// GeminiClientConfig mirrors src/common/api/GeminiRotatingClient.ts.
-type GeminiClientConfig struct {
-	Model          string         `json:"model,omitempty"`
-	BaseURL        string         `json:"baseURL,omitempty"`
-	RequestOptions map[string]any `json:"requestOptions,omitempty"`
-}
-
 // GeminiChatCompletionOptions mirrors the optional request options passed to
 // createChatCompletion().
 type GeminiChatCompletionOptions struct {
@@ -72,15 +65,15 @@ type geminiRotatingClientRuntime interface {
 }
 
 var (
-	geminiRotatingClientRuntimeMu sync.RWMutex
-	geminiRotatingClientRuntime   geminiRotatingClientRuntime
+	geminiRotatingClientRuntimeMu    sync.RWMutex
+	geminiRotatingClientRuntimeValue geminiRotatingClientRuntime
 )
 
 // RegisterGeminiRotatingClientRuntime wires the missing Gemini SDK and
 // converter dependencies required by this file.
 func RegisterGeminiRotatingClientRuntime(runtime geminiRotatingClientRuntime) {
 	geminiRotatingClientRuntimeMu.Lock()
-	geminiRotatingClientRuntime = runtime
+	geminiRotatingClientRuntimeValue = runtime
 	geminiRotatingClientRuntimeMu.Unlock()
 }
 
@@ -88,7 +81,7 @@ func currentGeminiRotatingClientRuntime() geminiRotatingClientRuntime {
 	geminiRotatingClientRuntimeMu.RLock()
 	defer geminiRotatingClientRuntimeMu.RUnlock()
 
-	return geminiRotatingClientRuntime
+	return geminiRotatingClientRuntimeValue
 }
 
 // GeminiRotatingClient mirrors src/common/api/GeminiRotatingClient.ts.

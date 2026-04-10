@@ -1,0 +1,4 @@
+./TelegramAdapter.go
+./TelegramKeyboards.go
+./TelegramPlugin.go
+./index.go

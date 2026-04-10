@@ -60,15 +60,15 @@ type openAIRotatingClientRuntime interface {
 }
 
 var (
-	openAIRotatingClientRuntimeMu sync.RWMutex
-	openAIRotatingClientRuntime   openAIRotatingClientRuntime
+	openAIRotatingClientRuntimeMu    sync.RWMutex
+	openAIRotatingClientRuntimeValue openAIRotatingClientRuntime
 )
 
 // RegisterOpenAIRotatingClientRuntime wires the missing OpenAI SDK dependency
 // required by this file.
 func RegisterOpenAIRotatingClientRuntime(runtime openAIRotatingClientRuntime) {
 	openAIRotatingClientRuntimeMu.Lock()
-	openAIRotatingClientRuntime = runtime
+	openAIRotatingClientRuntimeValue = runtime
 	openAIRotatingClientRuntimeMu.Unlock()
 }
 
@@ -76,7 +76,7 @@ func currentOpenAIRotatingClientRuntime() openAIRotatingClientRuntime {
 	openAIRotatingClientRuntimeMu.RLock()
 	defer openAIRotatingClientRuntimeMu.RUnlock()
 
-	return openAIRotatingClientRuntime
+	return openAIRotatingClientRuntimeValue
 }
 
 // OpenAIRotatingClient mirrors src/common/api/OpenAIRotatingClient.ts.

@@ -56,6 +56,12 @@ var BEDROCK_MODEL_NAMES = map[string]string{
 	"anthropic.claude-3-haiku-20240307-v1:0":       "Claude 3 Haiku",
 }
 
+func init() {
+	processutils.RegisterInitBridgeStandaloneModelBridge(func() {
+		InitModelBridge()
+	})
+}
+
 type modelBridgeProtocolTestResult struct {
 	Success      bool
 	Confidence   int

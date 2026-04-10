@@ -19,6 +19,24 @@ type ITeamAgentSpawnedEvent = commonTypes.TeamAgentSpawnedEvent
 type ITeamAgentStatusEvent = commonTypes.TeamAgentStatusEvent
 type ITeamMessageEvent = commonTypes.TeamMessageEvent
 
+const (
+	TeammateRoleLead     = commonTypes.TeammateRoleLead
+	TeammateRoleTeammate = commonTypes.TeammateRoleTeammate
+)
+
+const (
+	TeammateStatusPending   = commonTypes.TeammateStatusPending
+	TeammateStatusIdle      = commonTypes.TeammateStatusIdle
+	TeammateStatusActive    = commonTypes.TeammateStatusActive
+	TeammateStatusCompleted = commonTypes.TeammateStatusCompleted
+	TeammateStatusFailed    = commonTypes.TeammateStatusFailed
+)
+
+const (
+	WorkspaceModeShared   = commonTypes.WorkspaceModeShared
+	WorkspaceModeIsolated = commonTypes.WorkspaceModeIsolated
+)
+
 type MailboxMessageType string
 
 const (

@@ -18,6 +18,17 @@ import (
 
 const conversationMigrationPageSize = 10000
 
+func init() {
+	processutils.RegisterInitBridgeStandaloneConversationServiceFactory(func(repo any) any {
+		typed, ok := repo.(database.IConversationRepository)
+		if !ok || typed == nil {
+			return nil
+		}
+
+		return NewConversationServiceImpl(typed)
+	})
+}
+
 // TODO(refactor-go): Move the CreateConversationParams / MigrateConversationParams
 // definitions into golang/src/process/services/IConversationService.go once that
 // file is migrated.

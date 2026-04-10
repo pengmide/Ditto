@@ -9,8 +9,6 @@ package routes
 import (
 	"encoding/json"
 	"fmt"
-
-	webtypes "ditto-golang/src/process/webserver/types"
 )
 
 // TODO(refactor-go): Replace the runtime abstractions below with the concrete

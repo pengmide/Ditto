@@ -15,8 +15,11 @@ import (
 	"sync"
 	"time"
 
+	commonadapter "ditto-golang/src/common/adapter"
+	commonchat "ditto-golang/src/common/chat"
 	types "ditto-golang/src/common/types"
 	"ditto-golang/src/process/agent/acp"
+	processutils "ditto-golang/src/process/utils"
 )
 
 // TODO(refactor-go): Replace the file-local mirrors below with the concrete Go
@@ -137,15 +140,9 @@ type AcpManagerTextMessage struct {
 	Hidden         bool   `json:"hidden,omitempty"`
 }
 
-// TODO(refactor-go): Replace with concrete IResponseMessage mirror from
-// common/adapter/ipcBridge when available.
-type AcpManagerResponseMessage struct {
-	Type           string `json:"type"`
-	Data           any    `json:"data"`
-	MsgID          string `json:"msg_id"`
-	ConversationID string `json:"conversation_id"`
-	Hidden         bool   `json:"hidden,omitempty"`
-}
+// AcpManagerResponseMessage stays aliased to the shared ACP stream payload so
+// the task layer matches the detector/connection transport data shape.
+type AcpManagerResponseMessage = acp.AcpResponseMessage
 
 type AcpAgentManagerData struct {
 	Workspace           string            `json:"workspace,omitempty"`
@@ -354,9 +351,9 @@ func (m *AcpAgentManager) flushBufferedStreamTextMessage(key string) {
 		timer.Stop()
 	}
 
-	// TODO(refactor-go): Mirror addOrUpdateMessage(conversationID, tMessage,
-	// backend) once process/utils/message.go and chatLib message types exist.
-	_ = buffered
+	message := m.buildBufferedAssistantMessage(buffered.Message)
+	backendValue := string(buffered.Backend)
+	processutils.AddOrUpdateMessage(buffered.ConversationID, message, &backendValue)
 }
 
 func (m *AcpAgentManager) flushBufferedStreamTextMessages() {
@@ -551,29 +548,22 @@ func (m *AcpAgentManager) SendMessage(data AcpAgentManagerSendMessageInput) AcpA
 	managerSendStart := time.Now()
 
 	// TODO(refactor-go): Mirror cronBusyGuard.setProcessing(conversationID, true).
-	// TODO(refactor-go): Mirror immediate user message persistence + ipcBridge
-	// emit so the conversation list refreshes before ACP bootstrap completes.
+
+	if data.MsgID != "" && data.Content != "" && !data.Silent {
+		processutils.AddMessage(m.ConversationID, m.buildOutgoingUserMessage(data))
+		m.emitResponseMessage(m.buildOutgoingUserResponseMessage(data))
+	}
 
 	agent, err := m.InitAgent(nil)
 	if err != nil {
 		m.flushBufferedStreamTextMessages()
 		m.clearBusyState()
-		// TODO(refactor-go): Mirror transformMessage + addOrUpdateMessage + error
-		// and finish emits through ipcBridge.
-		return AcpAgentManagerSendMessageResult{
-			Success: false,
-			Msg:     err.Error(),
-			Message: err.Error(),
-		}
+		return m.handleSendFailure(err, data.MsgID)
 	}
 
 	if agent == nil {
 		m.clearBusyState()
-		return AcpAgentManagerSendMessageResult{
-			Success: false,
-			Msg:     "agent not initialized",
-			Message: "agent not initialized",
-		}
+		return m.handleSendFailure(fmt.Errorf("agent not initialized"), data.MsgID)
 	}
 
 	contentToSend := data.Content
@@ -623,6 +613,98 @@ func (m *AcpAgentManager) SendMessage(data AcpAgentManagerSendMessageInput) AcpA
 	}
 
 	return acpResultToManagerSendResult(result)
+}
+
+func (m *AcpAgentManager) handleSendFailure(err error, msgID string) AcpAgentManagerSendMessageResult {
+	errorText := "unknown error"
+	if err != nil {
+		errorText = err.Error()
+	}
+
+	errorMsgID := strings.TrimSpace(msgID)
+	if errorMsgID == "" {
+		errorMsgID = newManagerUUID()
+	}
+
+	errorMessage := AcpManagerResponseMessage{
+		Type:           acpManagerErrorType,
+		ConversationID: m.ConversationID,
+		MsgID:          errorMsgID,
+		Data:           errorText,
+	}
+
+	m.persistResponseMessageSafely(errorMessage, m.options.Backend)
+	m.emitResponseMessage(errorMessage)
+	m.emitResponseMessage(AcpManagerResponseMessage{
+		Type:           acpManagerFinishType,
+		ConversationID: m.ConversationID,
+		MsgID:          newManagerUUID(),
+		Data:           nil,
+	})
+
+	return AcpAgentManagerSendMessageResult{
+		Success: false,
+		Msg:     errorText,
+		Message: errorText,
+	}
+}
+
+func (m *AcpAgentManager) buildOutgoingUserMessage(
+	data AcpAgentManagerSendMessageInput,
+) commonchat.TMessage {
+	now := time.Now().UnixMilli()
+
+	return &commonchat.IMessageText{
+		IMessage: commonchat.IMessage[commonchat.IMessageTextContent]{
+			IMessageBase: commonchat.IMessageBase{
+				ID:             data.MsgID,
+				MsgID:          acpManagerStringPtr(data.MsgID),
+				ConversationID: m.ConversationID,
+				Type:           commonchat.TMessageTypeText,
+				CreatedAt:      acpManagerInt64Ptr(now),
+				Position:       acpManagerMessagePositionPtr(commonchat.MessagePositionRight),
+				Hidden:         acpManagerOptionalBoolPtr(data.Hidden),
+			},
+			Content: commonchat.IMessageTextContent{
+				Content: data.Content,
+			},
+		},
+	}
+}
+
+func (m *AcpAgentManager) buildOutgoingUserResponseMessage(
+	data AcpAgentManagerSendMessageInput,
+) AcpManagerResponseMessage {
+	return AcpManagerResponseMessage{
+		Type:           acpManagerUserContentType,
+		ConversationID: m.ConversationID,
+		MsgID:          data.MsgID,
+		Data: map[string]any{
+			"content": data.Content,
+		},
+		Hidden: data.Hidden,
+	}
+}
+
+func (m *AcpAgentManager) buildBufferedAssistantMessage(message AcpManagerTextMessage) commonchat.TMessage {
+	createdAt := message.CreatedAt
+	position := commonchat.MessagePositionLeft
+
+	return &commonchat.IMessageText{
+		IMessage: commonchat.IMessage[commonchat.IMessageTextContent]{
+			IMessageBase: commonchat.IMessageBase{
+				ID:             message.ID,
+				MsgID:          acpManagerStringPtr(message.MsgID),
+				ConversationID: message.ConversationID,
+				Type:           commonchat.TMessageTypeText,
+				CreatedAt:      acpManagerInt64Ptr(createdAt),
+				Position:       &position,
+			},
+			Content: commonchat.IMessageTextContent{
+				Content: message.Content,
+			},
+		},
+	}
 }
 
 func (m *AcpAgentManager) GetAcpSlashCommands() []SlashCommandItem {
@@ -734,8 +816,7 @@ func (m *AcpAgentManager) emitThinkingMessage(content string, status acpManagerT
 	}
 	m.mu.Unlock()
 
-	// TODO(refactor-go): Mirror ipcBridge.acpConversation.responseStream.emit().
-	_ = AcpManagerResponseMessage{
+	m.emitResponseMessage(AcpManagerResponseMessage{
 		Type:           acpManagerThinkingType,
 		ConversationID: m.ConversationID,
 		MsgID:          msgID,
@@ -744,12 +825,76 @@ func (m *AcpAgentManager) emitThinkingMessage(content string, status acpManagerT
 			Duration: duration,
 			Status:   status,
 		},
-	}
+	})
 
 	if status == acpManagerThinkingStateDone {
 		m.flushThinkingToDB(duration, acpManagerThinkingStateDone)
 		_ = accumulated
 	}
+}
+
+func (m *AcpAgentManager) emitResponseMessage(message AcpManagerResponseMessage) {
+	if strings.TrimSpace(message.ConversationID) == "" {
+		message.ConversationID = m.ConversationID
+	}
+
+	if err := commonadapter.AcpConversation.ResponseStream.Emit(commonadapter.IResponseMessage{
+		Type:           message.Type,
+		Data:           message.Data,
+		MsgID:          message.MsgID,
+		ConversationID: message.ConversationID,
+		Hidden:         acpManagerOptionalBoolPtr(message.Hidden),
+	}); err != nil {
+		log.Printf("[AcpAgentManager] Failed to emit responseStream: %v", err)
+	}
+}
+
+func (m *AcpAgentManager) persistResponseMessage(message AcpManagerResponseMessage, backend types.AcpBackend) {
+	conversationID := strings.TrimSpace(message.ConversationID)
+	if conversationID == "" {
+		conversationID = m.ConversationID
+	}
+
+	transformed := commonchat.TransformMessage(commonchat.IResponseMessage{
+		Type:           message.Type,
+		Data:           message.Data,
+		MsgID:          message.MsgID,
+		ConversationID: conversationID,
+		Hidden:         acpManagerOptionalBoolPtr(message.Hidden),
+	})
+	if transformed == nil {
+		return
+	}
+
+	base := transformed.GetBase()
+	if base == nil {
+		return
+	}
+	if strings.TrimSpace(base.ID) == "" {
+		base.ID = newManagerUUID()
+	}
+	if base.CreatedAt == nil {
+		now := time.Now().UnixMilli()
+		base.CreatedAt = &now
+	}
+
+	backendValue := strings.TrimSpace(string(backend))
+	if backendValue != "" {
+		processutils.AddOrUpdateMessage(conversationID, transformed, &backendValue)
+		return
+	}
+
+	processutils.AddOrUpdateMessage(conversationID, transformed, nil)
+}
+
+func (m *AcpAgentManager) persistResponseMessageSafely(message AcpManagerResponseMessage, backend types.AcpBackend) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("[AcpAgentManager] Failed to persist response message %q: %v", message.Type, recovered)
+		}
+	}()
+
+	m.persistResponseMessage(message, backend)
 }
 
 func (m *AcpAgentManager) flushThinkingToDB(duration *int64, status acpManagerThinkingStatus) {
@@ -1147,13 +1292,12 @@ func (m *AcpAgentManager) handleStreamEvent(data AcpAgentManagerData, message ac
 	}
 
 	if message.Type == acpManagerStartType {
-		// TODO(refactor-go): Mirror request_trace emit to ipcBridge.
-		_ = AcpManagerResponseMessage{
+		m.emitResponseMessage(AcpManagerResponseMessage{
 			Type:           acpManagerRequestTraceType,
 			ConversationID: m.ConversationID,
 			MsgID:          newManagerUUID(),
 			Data:           nil,
-		}
+		})
 	}
 
 	if message.Type == acpManagerContextUsageType {
@@ -1226,12 +1370,11 @@ func (m *AcpAgentManager) handleStreamEvent(data AcpAgentManagerData, message ac
 			}
 		} else {
 			m.flushBufferedStreamTextMessages()
-			// TODO(refactor-go): Mirror transformMessage + addOrUpdateMessage()
-			// for non-content messages.
+			m.persistResponseMessage(message, data.Backend)
 		}
 	}
 
-	// TODO(refactor-go): Mirror ipcBridge emit to renderer.
+	m.emitResponseMessage(message)
 	// TODO(refactor-go): Mirror teamEventBus emit to same-process teammates.
 	// TODO(refactor-go): Mirror channelEventBus emit for Telegram/Lark streams.
 
@@ -1356,8 +1499,15 @@ func (m *AcpAgentManager) handleSignalEvent(data AcpAgentManagerData, message ac
 		m.mu.Unlock()
 	}
 
-	// TODO(refactor-go): Mirror ipcBridge/teamEventBus/channelEventBus signal
-	// emission for finish/error/etc.
+	m.emitResponseMessage(AcpManagerResponseMessage{
+		Type:           message.Type,
+		Data:           message.Data,
+		MsgID:          message.MsgID,
+		ConversationID: m.ConversationID,
+	})
+
+	// TODO(refactor-go): Mirror teamEventBus/channelEventBus signal emission
+	// for finish/error/etc.
 
 	_ = data
 }
@@ -1577,6 +1727,30 @@ func getNestedString(value any, path ...string) (string, bool) {
 
 func boolValue(value *bool) bool {
 	return value != nil && *value
+}
+
+func acpManagerOptionalBoolPtr(value bool) *bool {
+	if !value {
+		return nil
+	}
+
+	copied := value
+	return &copied
+}
+
+func acpManagerStringPtr(value string) *string {
+	copied := value
+	return &copied
+}
+
+func acpManagerInt64Ptr(value int64) *int64 {
+	copied := value
+	return &copied
+}
+
+func acpManagerMessagePositionPtr(value commonchat.MessagePosition) *commonchat.MessagePosition {
+	copied := value
+	return &copied
 }
 
 func firstNonEmpty(values ...string) string {

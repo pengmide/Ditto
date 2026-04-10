@@ -18,9 +18,25 @@ import (
 	"ditto-golang/src/process/utils"
 )
 
+type acpConversationWorkerTaskManager interface {
+	GetTask(id string) task.IAgentManager
+	GetOrBuildTask(id string, options *task.BuildConversationOptions) (task.IAgentManager, error)
+}
+
+func init() {
+	utils.RegisterInitBridgeStandaloneAcpConversationBridge(func(workerTaskManager any) {
+		typed, ok := workerTaskManager.(acpConversationWorkerTaskManager)
+		if !ok || typed == nil {
+			return
+		}
+
+		InitAcpConversationBridge(typed)
+	})
+}
+
 // InitAcpConversationBridge initializes the ACP conversation bridge by registering
 // all IPC providers. This mirrors src/process/bridge/acpConversationBridge.ts.
-func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract) {
+func InitAcpConversationBridge(workerTaskManager acpConversationWorkerTaskManager) {
 	// Debug provider to check environment variables
 	adapter.AcpConversation.CheckEnv.Provider(func(_ struct{}) (adapter.IAcpCheckEnvResponse, error) {
 		geminiAPIKey := os.Getenv("GEMINI_API_KEY")
@@ -58,7 +74,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 				Path *string `json:"path,omitempty"`
 			}]{
 				Success: true,
-				Data:    struct {
+				Data: &struct {
 					Path *string `json:"path,omitempty"`
 				}{Path: &agent.CLIPath},
 			}, nil
@@ -68,7 +84,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 			Path *string `json:"path,omitempty"`
 		}]{
 			Success: false,
-			Msg:     string(req.Backend) + " CLI not found. Please install it and ensure it's accessible.",
+			Msg:     acpConversationStringPtr(string(req.Backend) + " CLI not found. Please install it and ensure it's accessible."),
 		}, nil
 	})
 
@@ -100,7 +116,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 
 		return adapter.IBridgeResponse[[]adapter.IAcpAvailableAgent]{
 			Success: true,
-			Data:    enriched,
+			Data:    &enriched,
 		}, nil
 	})
 
@@ -119,7 +135,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 		_ = req
 		return adapter.IBridgeResponse[adapter.IAcpTestCustomAgentData]{
 			Success: false,
-			Msg:     "TODO(refactor-go): testCustomAgentConnection not yet implemented",
+			Msg:     acpConversationStringPtr("TODO(refactor-go): testCustomAgentConnection not yet implemented"),
 		}, nil
 	})
 
@@ -147,10 +163,10 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 			req.Backend != types.AcpBackendCodex {
 			return adapter.IBridgeResponse[adapter.IAcpCheckAgentHealthData]{
 				Success: false,
-				Msg:     string(req.Backend) + " CLI not found",
+				Msg:     acpConversationStringPtr(string(req.Backend) + " CLI not found"),
 				Data: &adapter.IAcpCheckAgentHealthData{
 					Available: false,
-					Error:     stringPtr("CLI not installed"),
+					Error:     acpConversationStringPtr("CLI not installed"),
 				},
 			}, nil
 		}
@@ -208,8 +224,8 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 	adapter.AcpConversation.GetMode.Provider(func(req struct {
 		ConversationID string `json:"conversationId"`
 	}) (adapter.IBridgeResponse[adapter.IAcpGetModeData], error) {
-		task := workerTaskManager.GetTask(req.ConversationID)
-		if task == nil {
+		taskValue := workerTaskManager.GetTask(req.ConversationID)
+		if taskValue == nil {
 			return adapter.IBridgeResponse[adapter.IAcpGetModeData]{
 				Success: true,
 				Data: &adapter.IAcpGetModeData{
@@ -220,18 +236,24 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 		}
 
 		// Check task type and get mode
-		switch t := task.(type) {
+		switch t := taskValue.(type) {
 		case *task.AcpAgentManager:
 			mode := t.GetMode()
 			return adapter.IBridgeResponse[adapter.IAcpGetModeData]{
 				Success: true,
-				Data:    &mode,
+				Data: &adapter.IAcpGetModeData{
+					Mode:        mode.Mode,
+					Initialized: mode.Initialized,
+				},
 			}, nil
 		case *task.GeminiAgentManager:
 			mode := t.GetMode()
 			return adapter.IBridgeResponse[adapter.IAcpGetModeData]{
 				Success: true,
-				Data:    &mode,
+				Data: &adapter.IAcpGetModeData{
+					Mode:        mode.Mode,
+					Initialized: mode.Initialized,
+				},
 			}, nil
 		case *task.AionrsManager:
 			mode := t.GetMode()
@@ -257,8 +279,8 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 	adapter.AcpConversation.GetModelInfo.Provider(func(req struct {
 		ConversationID string `json:"conversationId"`
 	}) (adapter.IBridgeResponse[adapter.IAcpModelInfoData], error) {
-		task := workerTaskManager.GetTask(req.ConversationID)
-		if task == nil {
+		taskValue := workerTaskManager.GetTask(req.ConversationID)
+		if taskValue == nil {
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 				Success: true,
 				Data:    &adapter.IAcpModelInfoData{},
@@ -266,7 +288,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 		}
 
 		// Only AcpAgentManager supports GetModelInfo
-		switch t := task.(type) {
+		switch t := taskValue.(type) {
 		case *task.AcpAgentManager:
 			modelInfo := t.GetModelInfo()
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
@@ -301,7 +323,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 			req.Backend != types.AcpBackendCodex {
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 				Success: false,
-				Msg:     string(req.Backend) + " CLI not found",
+				Msg:     acpConversationStringPtr(string(req.Backend) + " CLI not found"),
 			}, nil
 		}
 
@@ -324,7 +346,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 			}
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 				Success: false,
-				Msg:     err.Error(),
+				Msg:     acpConversationStringPtr(err.Error()),
 			}, nil
 		}
 
@@ -336,7 +358,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 			}
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 				Success: false,
-				Msg:     err.Error(),
+				Msg:     acpConversationStringPtr(err.Error()),
 			}, nil
 		}
 
@@ -367,14 +389,14 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 		if err != nil {
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 				Success: false,
-				Msg:     err.Error(),
+				Msg:     acpConversationStringPtr(err.Error()),
 			}, nil
 		}
 
 		if t == nil {
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 				Success: false,
-				Msg:     "Conversation not found or not an ACP agent",
+				Msg:     acpConversationStringPtr("Conversation not found or not an ACP agent"),
 			}, nil
 		}
 
@@ -385,7 +407,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 			if newModelInfo == nil {
 				return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 					Success: false,
-					Msg:     "Failed to set model",
+					Msg:     acpConversationStringPtr("Failed to set model"),
 				}, nil
 			}
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
@@ -397,7 +419,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 		default:
 			return adapter.IBridgeResponse[adapter.IAcpModelInfoData]{
 				Success: false,
-				Msg:     "Conversation not found or not an ACP agent",
+				Msg:     acpConversationStringPtr("Conversation not found or not an ACP agent"),
 			}, nil
 		}
 	})
@@ -412,7 +434,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 				Mode string `json:"mode"`
 			}]{
 				Success: false,
-				Msg:     err.Error(),
+				Msg:     acpConversationStringPtr(err.Error()),
 			}, nil
 		}
 
@@ -421,7 +443,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 				Mode string `json:"mode"`
 			}]{
 				Success: false,
-				Msg:     "Conversation not found",
+				Msg:     acpConversationStringPtr("Conversation not found"),
 			}, nil
 		}
 
@@ -434,7 +456,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 					Mode string `json:"mode"`
 				}]{
 					Success: false,
-					Msg:     result.Msg,
+					Msg:     acpConversationStringPtr(result.Msg),
 				}, nil
 			}
 			return adapter.IBridgeResponse[struct {
@@ -452,7 +474,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 					Mode string `json:"mode"`
 				}]{
 					Success: false,
-					Msg:     result.Msg,
+					Msg:     acpConversationStringPtr(result.Msg),
 				}, nil
 			}
 			return adapter.IBridgeResponse[struct {
@@ -470,7 +492,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 					Mode string `json:"mode"`
 				}]{
 					Success: false,
-					Msg:     "Failed to set mode",
+					Msg:     acpConversationStringPtr("Failed to set mode"),
 				}, nil
 			}
 			return adapter.IBridgeResponse[struct {
@@ -486,7 +508,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 				Mode string `json:"mode"`
 			}]{
 				Success: false,
-				Msg:     "Mode switching not supported for this agent type",
+				Msg:     acpConversationStringPtr("Mode switching not supported for this agent type"),
 			}, nil
 		}
 	})
@@ -531,14 +553,14 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 		if err != nil {
 			return adapter.IBridgeResponse[adapter.IAcpGetConfigOptionsData]{
 				Success: false,
-				Msg:     err.Error(),
+				Msg:     acpConversationStringPtr(err.Error()),
 			}, nil
 		}
 
 		if t == nil {
 			return adapter.IBridgeResponse[adapter.IAcpGetConfigOptionsData]{
 				Success: false,
-				Msg:     "Conversation not found or not an ACP agent",
+				Msg:     acpConversationStringPtr("Conversation not found or not an ACP agent"),
 			}, nil
 		}
 
@@ -555,7 +577,7 @@ func InitAcpConversationBridge(workerTaskManager task.IWorkerTaskManagerContract
 		default:
 			return adapter.IBridgeResponse[adapter.IAcpGetConfigOptionsData]{
 				Success: false,
-				Msg:     "Conversation not found or not an ACP agent",
+				Msg:     acpConversationStringPtr("Conversation not found or not an ACP agent"),
 			}, nil
 		}
 	})
@@ -647,17 +669,17 @@ func buildHealthCheckErrorResponse(backend types.AcpBackend, err error) adapter.
 		strings.Contains(lowerError, "forbidden") {
 		return adapter.IBridgeResponse[adapter.IAcpCheckAgentHealthData]{
 			Success: false,
-			Msg:     string(backend) + " not authenticated",
+			Msg:     acpConversationStringPtr(string(backend) + " not authenticated"),
 			Data: &adapter.IAcpCheckAgentHealthData{
 				Available: false,
-				Error:     stringPtr("Not authenticated"),
+				Error:     acpConversationStringPtr("Not authenticated"),
 			},
 		}
 	}
 
 	return adapter.IBridgeResponse[adapter.IAcpCheckAgentHealthData]{
 		Success: false,
-		Msg:     string(backend) + " health check failed: " + errorMsg,
+		Msg:     acpConversationStringPtr(string(backend) + " health check failed: " + errorMsg),
 		Data: &adapter.IAcpCheckAgentHealthData{
 			Available: false,
 			Error:     &errorMsg,
@@ -674,7 +696,7 @@ func ternary(cond bool, a, b string) string {
 	return b
 }
 
-func stringPtr(s string) *string {
+func acpConversationStringPtr(s string) *string {
 	return &s
 }
 

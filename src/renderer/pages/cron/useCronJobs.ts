@@ -72,6 +72,14 @@ interface CronJobEventHandlers {
   onJobRemoved: (data: { jobId: string }) => void;
 }
 
+function ensureCronJobArray(value: unknown): ICronJob[] {
+  return Array.isArray(value) ? (value as ICronJob[]) : [];
+}
+
+function ensureConversationArray(value: unknown): TChatConversation[] {
+  return Array.isArray(value) ? (value as TChatConversation[]) : [];
+}
+
 /**
  * Subscribe to cron job events with unified cleanup
  */
@@ -110,7 +118,7 @@ export function useCronJobs(conversationId?: string) {
 
     try {
       const result = await ipcBridge.cron.listJobsByConversation.invoke({ conversationId });
-      setJobs(result || []);
+      setJobs(ensureCronJobArray(result));
     } catch (err) {
       setError(err instanceof Error ? err : new Error('Failed to fetch cron jobs'));
       setJobs([]);
@@ -178,9 +186,10 @@ export function useAllCronJobs() {
     setLoading(true);
     try {
       const allJobs = await ipcBridge.cron.listJobs.invoke();
-      setJobs(allJobs || []);
+      setJobs(ensureCronJobArray(allJobs));
     } catch (err) {
       console.error('[useAllCronJobs] Failed to fetch jobs:', err);
+      setJobs([]);
     } finally {
       setLoading(false);
     }
@@ -275,7 +284,7 @@ export function useCronJobsMap() {
       const allJobs = await ipcBridge.cron.listJobs.invoke();
       const map = new Map<string, ICronJob[]>();
 
-      for (const job of allJobs || []) {
+      for (const job of ensureCronJobArray(allJobs)) {
         const convId = job.metadata.conversationId;
         if (!map.has(convId)) {
           map.set(convId, []);
@@ -290,6 +299,7 @@ export function useCronJobsMap() {
       setJobsMap(map);
     } catch (err) {
       console.error('[useCronJobsMap] Failed to fetch jobs:', err);
+      setJobsMap(new Map());
     } finally {
       setLoading(false);
     }
@@ -488,7 +498,7 @@ export function useCronJobConversations(jobId: string | undefined) {
     setLoading(true);
     try {
       const result = await ipcBridge.conversation.listByCronJob.invoke({ cronJobId: jobId });
-      setConversations(result || []);
+      setConversations(ensureConversationArray(result));
     } catch (err) {
       console.error('[useCronJobConversations] Failed to fetch:', err);
       setConversations([]);

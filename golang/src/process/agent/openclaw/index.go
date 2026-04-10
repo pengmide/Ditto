@@ -741,10 +741,10 @@ func (a *OpenClawAgent) extractTextFromMessage(message any) string {
 				if !ok {
 					continue
 				}
-				if stringValue(itemObject["type"]) != "text" {
+				if openClawStringValue(itemObject["type"]) != "text" {
 					continue
 				}
-				text := stringValue(itemObject["text"])
+				text := openClawStringValue(itemObject["text"])
 				if text != "" {
 					parts = append(parts, text)
 				}
@@ -753,7 +753,7 @@ func (a *OpenClawAgent) extractTextFromMessage(message any) string {
 		}
 	}
 
-	return stringValue(object["text"])
+	return openClawStringValue(object["text"])
 }
 
 func (a *OpenClawAgent) handleAgentEvent(event openClawAgentEvent) {
@@ -950,10 +950,10 @@ func (a *OpenClawAgent) fetchAndEmitHistoryFallback(runID string) {
 	var lastAssistant map[string]any
 	for index := len(messages) - 1; index >= 0; index-- {
 		message := messages[index]
-		if stringValue(message["role"]) != "assistant" {
+		if openClawStringValue(message["role"]) != "assistant" {
 			continue
 		}
-		messageRunID := stringValue(message["runId"])
+		messageRunID := openClawStringValue(message["runId"])
 		if runID == "" || messageRunID == "" || messageRunID == runID {
 			lastAssistant = message
 			break
@@ -1246,7 +1246,7 @@ func extractSessionKey(value any) string {
 		return ""
 	}
 
-	return stringValue(object["key"])
+	return openClawStringValue(object["key"])
 }
 
 func extractHistoryMessages(value any) []map[string]any {
@@ -1321,7 +1321,7 @@ func stringFromRaw(raw json.RawMessage) string {
 		return value
 	}
 
-	return stringValue(normalizeOpenClawValue(raw))
+	return openClawStringValue(normalizeOpenClawValue(raw))
 }
 
 func boolFromRaw(raw json.RawMessage) bool {
@@ -1350,7 +1350,7 @@ func objectFromRaw(raw json.RawMessage) map[string]any {
 	return nil
 }
 
-func stringValue(value any) string {
+func openClawStringValue(value any) string {
 	switch typed := value.(type) {
 	case string:
 		return typed

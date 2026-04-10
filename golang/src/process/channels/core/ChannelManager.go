@@ -17,7 +17,16 @@ import (
 
 	commonconfig "ditto-golang/src/common/config"
 	channels "ditto-golang/src/process/channels"
+	actions "ditto-golang/src/process/channels/actions"
 	agent "ditto-golang/src/process/channels/agent"
+	gateway "ditto-golang/src/process/channels/gateway"
+	channelpairing "ditto-golang/src/process/channels/pairing"
+	dingtalk "ditto-golang/src/process/channels/plugins/dingtalk"
+	lark "ditto-golang/src/process/channels/plugins/lark"
+	telegram "ditto-golang/src/process/channels/plugins/telegram"
+	weixin "ditto-golang/src/process/channels/plugins/weixin"
+	processextensions "ditto-golang/src/process/extensions"
+	database "ditto-golang/src/process/services/database"
 )
 
 type ChannelManagerOperationResult struct {
@@ -76,7 +85,32 @@ type ChannelManager struct {
 var (
 	channelManagerInstance   *ChannelManager
 	channelManagerInstanceMu sync.Mutex
+
+	channelManagerNewPairingServiceFunc = func() (any, error) {
+		return channelpairing.GetPairingService(), nil
+	}
+	channelManagerNewSessionManagerFunc = func() (any, error) {
+		return NewSessionManager()
+	}
+	channelManagerNewPluginManagerFunc = func(sessionManager any) (any, error) {
+		return gateway.NewPluginManager(sessionManager)
+	}
+	channelManagerNewActionExecutorFunc = func(pluginManager any, sessionManager any, pairingService any) (any, error) {
+		return gateway.NewActionExecutor(pluginManager, sessionManager, pairingService)
+	}
+	channelManagerGetDatabaseFunc = func() (any, error) {
+		return database.GetDatabase()
+	}
+	channelManagerGetExtensionRegistryFunc = func() any {
+		return processextensions.GetInstance()
+	}
 )
+
+func init() {
+	actions.RegisterSystemActionsChannelManagerGetter(func() any {
+		return GetChannelManager()
+	})
+}
 
 func GetChannelManager() *ChannelManager {
 	channelManagerInstanceMu.Lock()
@@ -760,27 +794,48 @@ func (manager *ChannelManager) registerExtensionChannelPlugins() {
 }
 
 func channelManagerTryRegisterBuiltinPlugin(pluginType channels.PluginType) error {
-	return channelManagerTodo(
-		"wire builtin registerPlugin(%q, <Constructor>) via process/channels/gateway/PluginManager and process/channels/plugins/%s",
-		pluginType,
-		pluginType,
-	)
+	switch pluginType {
+	case channels.PluginTypeTelegram:
+		gateway.RegisterPlugin(pluginType, func() any { return telegram.NewTelegramPlugin() })
+	case channels.PluginTypeLark:
+		gateway.RegisterPlugin(pluginType, func() any { return lark.NewLarkPlugin() })
+	case channels.PluginTypeDingTalk:
+		gateway.RegisterPlugin(pluginType, func() any { return dingtalk.NewDingTalkPlugin() })
+	case channels.PluginTypeWeixin:
+		gateway.RegisterPlugin(pluginType, func() any { return weixin.NewWeixinPlugin() })
+	default:
+		return channelManagerTodo("unsupported builtin plugin type %q", pluginType)
+	}
+
+	return nil
 }
 
 func channelManagerTryRegisterPlugin(pluginType channels.PluginType, constructor any) error {
-	_ = constructor
-	return channelManagerTodo(
-		"wire process/channels/gateway.RegisterPlugin(%q, constructor)",
-		pluginType,
-	)
+	constructorValue := reflect.ValueOf(constructor)
+	if !constructorValue.IsValid() || constructorValue.Kind() != reflect.Func {
+		return channelManagerTodo("channel plugin constructor for %q is not callable", pluginType)
+	}
+	if constructorValue.Type().NumIn() != 0 || constructorValue.Type().NumOut() == 0 {
+		return channelManagerTodo("channel plugin constructor for %q has unsupported signature", pluginType)
+	}
+
+	gateway.RegisterPlugin(pluginType, func() any {
+		results := constructorValue.Call(nil)
+		if len(results) == 0 {
+			return nil
+		}
+		return results[0].Interface()
+	})
+
+	return nil
 }
 
 func channelManagerNewPairingService() (any, error) {
-	return nil, channelManagerTodo("wire process/channels/pairing.NewPairingService()")
+	return channelManagerNewPairingServiceFunc()
 }
 
 func channelManagerNewSessionManager() (any, error) {
-	return nil, channelManagerTodo("wire process/channels/core.NewSessionManager()")
+	return channelManagerNewSessionManagerFunc()
 }
 
 func channelManagerAwaitReady(target any) error {
@@ -907,35 +962,27 @@ func channelManagerAwaitReadyReflectResult(value reflect.Value) (error, bool) {
 }
 
 func channelManagerNewPluginManager(sessionManager any) (any, error) {
-	_ = sessionManager
-	return nil, channelManagerTodo("wire process/channels/gateway.NewPluginManager(sessionManager)")
+	return channelManagerNewPluginManagerFunc(sessionManager)
 }
 
 func channelManagerNewActionExecutor(pluginManager any, sessionManager any, pairingService any) (any, error) {
-	_, _, _ = pluginManager, sessionManager, pairingService
-	return nil, channelManagerTodo("wire process/channels/gateway.NewActionExecutor(pluginManager, sessionManager, pairingService)")
+	return channelManagerNewActionExecutorFunc(pluginManager, sessionManager, pairingService)
 }
 
 func channelManagerGetChannelDefaultModel(platform channels.PluginType) (commonconfig.TProviderWithModel, error) {
-	_ = platform
-	return commonconfig.TProviderWithModel{}, channelManagerTodo(
-		"wire process/channels/actions.GetChannelDefaultModel(platform) without reintroducing the core/actions import cycle",
-	)
+	return actions.GetChannelDefaultModel(platform), nil
 }
 
 func channelManagerTestTelegramConnection(token string) (any, error) {
-	_ = token
-	return nil, channelManagerTodo("wire process/channels/plugins/telegram.TelegramPlugin.TestConnection(token)")
+	return telegram.TestConnection(token)
 }
 
 func channelManagerTestLarkConnection(appID string, appSecret string) (any, error) {
-	_, _ = appID, appSecret
-	return nil, channelManagerTodo("wire process/channels/plugins/lark.LarkPlugin.TestConnection(appId, appSecret)")
+	return lark.TestConnection(appID, appSecret)
 }
 
 func channelManagerTestDingTalkConnection(clientID string, clientSecret string) (any, error) {
-	_, _ = clientID, clientSecret
-	return nil, channelManagerTodo("wire process/channels/plugins/dingtalk.DingTalkPlugin.TestConnection(clientId, clientSecret)")
+	return dingtalk.TestConnection(clientID, clientSecret)
 }
 
 func channelManagerSafeGetDatabase() (_ any, err error) {
@@ -954,7 +1001,12 @@ func channelManagerSafeGetDatabase() (_ any, err error) {
 }
 
 func channelManagerGetDatabase() any {
-	panic(channelManagerTodo("wire process/services/database/export.GetDatabase()"))
+	currentDatabase, err := channelManagerGetDatabaseFunc()
+	if err != nil {
+		panic(err)
+	}
+
+	return currentDatabase
 }
 
 func channelManagerSafeGetExtensionRegistry() (_ any, err error) {
@@ -973,7 +1025,7 @@ func channelManagerSafeGetExtensionRegistry() (_ any, err error) {
 }
 
 func channelManagerGetExtensionRegistry() any {
-	panic(channelManagerTodo("wire process/extensions.ExtensionRegistry.GetInstance()"))
+	return channelManagerGetExtensionRegistryFunc()
 }
 
 func channelManagerOperationSuccess() ChannelManagerOperationResult {

@@ -18,6 +18,8 @@ import (
 
 	"ditto-golang/src/common/adapter"
 	commonutils "ditto-golang/src/common/utils"
+	database "ditto-golang/src/process/services/database"
+	processUtils "ditto-golang/src/process/utils"
 )
 
 var _ = adapter.RemoteAgent
@@ -41,6 +43,12 @@ var remoteAgentBridgeTestConnection func(
 var remoteAgentBridgeOpenClawHandshake func(
 	input remoteAgentBridgeOpenClawHandshakeInput,
 ) (remoteAgentBridgeHandshakeResult, error)
+
+func init() {
+	processUtils.RegisterInitBridgeStandaloneRemoteAgentBridge(func() {
+		InitRemoteAgentBridge()
+	})
+}
 
 type remoteAgentBridgeDeviceIdentity struct {
 	DeviceID      string
@@ -436,7 +444,12 @@ func remoteAgentBridgeCopyUpdateIfPresent(
 }
 
 func remoteAgentBridgeGetDatabase() any {
-	panic(remoteAgentBridgeTodo("wire process/services/database.GetDatabase()"))
+	db, err := database.GetDatabase()
+	if err != nil {
+		panic(err)
+	}
+
+	return db
 }
 
 func remoteAgentBridgeSafeGetDatabase() (_ any, err error) {

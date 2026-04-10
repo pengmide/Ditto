@@ -1,0 +1,7 @@
+# test log
+getenv GOTMPDIR
+open /Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-test
+getenv GOTMPDIR
+open /Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-test
+getenv GOTMPDIR
+open /Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-test

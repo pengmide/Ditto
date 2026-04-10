@@ -11,6 +11,7 @@ import (
 
 	"ditto-golang/src/common/adapter"
 	"ditto-golang/src/process/task"
+	processutils "ditto-golang/src/process/utils"
 )
 
 var _ = adapter.Task
@@ -20,23 +21,32 @@ type taskBridgeCountResponse struct {
 	Count   int  `json:"count"`
 }
 
+func init() {
+	processutils.RegisterInitBridgeStandaloneTaskBridge(func(workerTaskManager any) {
+		typed, ok := workerTaskManager.(task.IWorkerTaskManagerContract)
+		if !ok || typed == nil {
+			return
+		}
+
+		InitTaskBridge(typed)
+	})
+}
+
 // InitTaskBridge mirrors src/process/bridge/taskBridge.ts.
-//
-// TODO(refactor-go): Register adapter.Task.StopAll.Provider and
-// adapter.Task.GetRunningCount.Provider once common/adapter/ipcBridge.go
-// exports iTaskCountResponse, or an equivalent public response type. This file
-// intentionally keeps only the direct dependency edges and handler bodies,
-// without adding local shims for the missing adapter type.
 func InitTaskBridge(workerTaskManager task.IWorkerTaskManagerContract) {
-	_ = workerTaskManager
+	if workerTaskManager == nil {
+		return
+	}
 
-	// TODO(refactor-go): Register adapter.Task.StopAll.Provider with
-	// taskBridgeStopAll once common/adapter/ipcBridge.go exports
-	// iTaskCountResponse, or an equivalent public response type.
+	adapter.Task.StopAll.Provider(func(_ struct{}) (adapter.TaskCountResponse, error) {
+		response := taskBridgeStopAll(workerTaskManager)
+		return adapter.TaskCountResponse(response), nil
+	})
 
-	// TODO(refactor-go): Register adapter.Task.GetRunningCount.Provider with
-	// taskBridgeGetRunningCount once common/adapter/ipcBridge.go exports
-	// iTaskCountResponse, or an equivalent public response type.
+	adapter.Task.GetRunningCount.Provider(func(_ struct{}) (adapter.TaskCountResponse, error) {
+		response := taskBridgeGetRunningCount(workerTaskManager)
+		return adapter.TaskCountResponse(response), nil
+	})
 }
 
 func taskBridgeStopAll(workerTaskManager task.IWorkerTaskManagerContract) (response taskBridgeCountResponse) {

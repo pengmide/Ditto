@@ -8,6 +8,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	commonchat "ditto-golang/src/common/chat"
 	commonconfig "ditto-golang/src/common/config"
 	commonutils "ditto-golang/src/common/utils"
+	database "ditto-golang/src/process/services/database"
 	task "ditto-golang/src/process/task"
 )
 
@@ -66,6 +68,17 @@ type ChannelMessageService struct {
 var (
 	channelMessageServiceInstance   *ChannelMessageService
 	channelMessageServiceInstanceMu sync.Mutex
+
+	channelMessageServiceGetDatabaseFunc = func() (any, error) {
+		return database.GetDatabase()
+	}
+	channelMessageServiceGetWorkerTaskManagerFunc = func() (any, error) {
+		if task.WorkerTaskManagerSingletonInitError != nil {
+			return nil, task.WorkerTaskManagerSingletonInitError
+		}
+
+		return task.WorkerTaskManagerSingleton, nil
+	}
 )
 
 func (service *ChannelMessageService) Initialize() {
@@ -593,11 +606,21 @@ func channelMessageServiceSafeGetWorkerTaskManager() (_ any, err error) {
 }
 
 func channelMessageServiceGetDatabase() any {
-	panic(channelMessageServiceTodo("wire process/services/database/export.GetDatabase()"))
+	databaseValue, err := channelMessageServiceGetDatabaseFunc()
+	if err != nil {
+		panic(err)
+	}
+
+	return databaseValue
 }
 
 func channelMessageServiceGetWorkerTaskManager() any {
-	panic(channelMessageServiceTodo("wire process/task/workerTaskManagerSingleton workerTaskManager"))
+	workerTaskManager, err := channelMessageServiceGetWorkerTaskManagerFunc()
+	if err != nil {
+		panic(err)
+	}
+
+	return workerTaskManager
 }
 
 func channelMessageServiceSignalResolve(resolve chan string, msgID string) {
@@ -852,7 +875,7 @@ func channelMessageServiceSendResultError(result any) error {
 		errorText = "Failed to send message"
 	}
 
-	return fmt.Errorf(errorText)
+	return errors.New(errorText)
 }
 
 func channelMessageServiceIsGeminiTask(managerTask any) bool {

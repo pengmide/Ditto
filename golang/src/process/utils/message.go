@@ -7,6 +7,7 @@
 package utils
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	chat "ditto-golang/src/common/chat"
+	"ditto-golang/src/process/services/database"
 )
 
 const (
@@ -57,10 +59,9 @@ var (
 	pendingCallbacksMu sync.Mutex
 )
 
-// TODO(refactor-go): Replace messageGetDatabase and messageProcessChatGet with
-// direct calls to process/services/database/export and process/utils/initStorage
-// once those Go files are implemented. This file intentionally keeps those
-// dependencies as explicit call sites instead of creating local shims.
+// TODO(refactor-go): Replace messageProcessChatGet with a direct call to
+// process/utils/initStorage once that Go mirror is implemented. Database access
+// is already wired through the standalone/shared runtime.
 
 func AddMessage(conversationID string, message chat.TMessage) {
 	getConversationManageWithDB(conversationID).Sync(messageSyncActionInsert, message)
@@ -202,17 +203,17 @@ func (manage *conversationManageWithDB) flushDatabaseBatch() {
 	for _, updateMessage := range stack {
 		switch updateMessage.action {
 		case messageSyncActionInsert:
-			messageCallMethod(db, "InsertMessage", updateMessage.message)
+			messageCallMethod(db, "InsertMessage", messageToDatabaseMessage(updateMessage.message))
 			messageList = append(messageList, updateMessage.message)
 		case messageSyncActionAccumulate:
 			messageList = chat.ComposeMessage(updateMessage.message, messageList, func(action chat.MessageHandlerAction, message chat.TMessage) {
 				switch action {
 				case chat.MessageHandlerActionInsert:
-					messageCallMethod(db, "InsertMessage", message)
+					messageCallMethod(db, "InsertMessage", messageToDatabaseMessage(message))
 				case chat.MessageHandlerActionUpdate:
 					base := messageBase(message)
 					if base != nil && base.ID != "" {
-						messageCallMethod(db, "UpdateMessage", base.ID, message)
+						messageCallMethod(db, "UpdateMessage", base.ID, messageToDatabaseMessage(message))
 					}
 				}
 			})
@@ -307,11 +308,16 @@ func (manage *conversationManageWithDB) markConversationEnsured() {
 }
 
 func messageGetDatabase() any {
-	panic(messageTodo("wire process/services/database/export.GetDatabase()"))
+	db, err := database.GetDatabase()
+	if err != nil {
+		panic(err)
+	}
+
+	return db
 }
 
 func messageProcessChatGet(key string) (any, error) {
-	panic(messageTodo("wire process/utils/initStorage.ProcessChat.Get(%q)", key))
+	return ProcessChat.Get(key)
 }
 
 func messageTodo(format string, args ...any) error {
@@ -329,9 +335,31 @@ func messageCallMethod(receiver any, methodName string, args ...any) any {
 		panic(fmt.Errorf("[Message] Method %s is not available on %T", methodName, receiver))
 	}
 
+	methodType := method.Type()
+	if len(args) != methodType.NumIn() {
+		panic(fmt.Errorf("[Message] Method %s on %T expects %d args, got %d", methodName, receiver, methodType.NumIn(), len(args)))
+	}
+
 	methodArgs := make([]reflect.Value, len(args))
 	for index, argument := range args {
-		methodArgs[index] = reflect.ValueOf(argument)
+		paramType := methodType.In(index)
+		if argument == nil {
+			methodArgs[index] = reflect.Zero(paramType)
+			continue
+		}
+
+		argumentValue := reflect.ValueOf(argument)
+		if argumentValue.IsValid() && argumentValue.Type().AssignableTo(paramType) {
+			methodArgs[index] = argumentValue
+			continue
+		}
+
+		if argumentValue.IsValid() && argumentValue.Type().ConvertibleTo(paramType) {
+			methodArgs[index] = argumentValue.Convert(paramType)
+			continue
+		}
+
+		panic(fmt.Errorf("[Message] Cannot convert arg %d (%T) to %s for %s", index, argument, paramType.String(), methodName))
 	}
 
 	results := method.Call(methodArgs)
@@ -398,15 +426,29 @@ func messageAsTMessageSlice(value any) []chat.TMessage {
 		return append([]chat.TMessage(nil), messages...)
 	}
 
+	if messages, ok := value.([]database.TMessage); ok {
+		converted := make([]chat.TMessage, 0, len(messages))
+		for _, message := range messages {
+			if next := databaseMessageToChatMessage(message); next != nil {
+				converted = append(converted, next)
+			}
+		}
+		return converted
+	}
+
 	items := messageAsSlice(value)
 	messages := make([]chat.TMessage, 0, len(items))
 	for _, item := range items {
-		message, ok := item.(chat.TMessage)
-		if !ok || message == nil {
+		if message, ok := item.(chat.TMessage); ok && message != nil {
+			messages = append(messages, message)
 			continue
 		}
 
-		messages = append(messages, message)
+		if databaseMessage, ok := item.(database.TMessage); ok {
+			if message := databaseMessageToChatMessage(databaseMessage); message != nil {
+				messages = append(messages, message)
+			}
+		}
 	}
 
 	return messages
@@ -528,4 +570,272 @@ func messageBase(message chat.TMessage) *chat.IMessageBase {
 	}
 
 	return message.GetBase()
+}
+
+func messageToDatabaseMessage(message chat.TMessage) database.TMessage {
+	if message == nil {
+		return nil
+	}
+
+	base := message.GetBase()
+	if base == nil {
+		return nil
+	}
+
+	return &database.IMessage[any]{
+		IMessageBase: database.IMessageBase{
+			ID:             base.ID,
+			MsgID:          messageCloneStringPtr(base.MsgID),
+			ConversationID: base.ConversationID,
+			Type:           database.TMessageType(base.Type),
+			CreatedAt:      messageCloneInt64Ptr(base.CreatedAt),
+			Position:       messageToDatabasePositionPtr(base.Position),
+			Status:         messageToDatabaseStatusPtr(base.Status),
+			Hidden:         messageCloneBoolPtr(base.Hidden),
+		},
+		Content: message.GetContentAny(),
+	}
+}
+
+func databaseMessageToChatMessage(message database.TMessage) chat.TMessage {
+	if message == nil {
+		return nil
+	}
+
+	base := message.GetBase()
+	if base == nil {
+		return nil
+	}
+
+	content := message.GetContentAny()
+	chatBase := messageToChatBase(base)
+
+	switch base.Type {
+	case database.TMessageType(chat.TMessageTypeText):
+		return &chat.IMessageText{
+			IMessage: chat.IMessage[chat.IMessageTextContent]{
+				IMessageBase: chatBase,
+				Content:      messageTextContent(content),
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeTips):
+		next, _ := messageContentAs[chat.IMessageTipsContent](content)
+		return &chat.IMessageTips{
+			IMessage: chat.IMessage[chat.IMessageTipsContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeToolCall):
+		next, _ := messageContentAs[chat.IMessageToolCallContent](content)
+		return &chat.IMessageToolCall{
+			IMessage: chat.IMessage[chat.IMessageToolCallContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeToolGroup):
+		next, _ := messageContentAs[[]chat.IMessageToolGroupItem](content)
+		return &chat.IMessageToolGroup{
+			IMessage: chat.IMessage[[]chat.IMessageToolGroupItem]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeAgentStatus):
+		next, _ := messageContentAs[chat.IMessageAgentStatusContent](content)
+		return &chat.IMessageAgentStatus{
+			IMessage: chat.IMessage[chat.IMessageAgentStatusContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeAcpPermission):
+		return &chat.IMessageAcpPermission{
+			IMessage: chat.IMessage[chat.AcpPermissionRequest]{
+				IMessageBase: chatBase,
+				Content:      content,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeAcpToolCall):
+		next, _ := messageContentAs[chat.ToolCallUpdate](content)
+		return &chat.IMessageAcpToolCall{
+			IMessage: chat.IMessage[chat.ToolCallUpdate]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeCodexPermission):
+		return &chat.IMessageCodexPermission{
+			IMessage: chat.IMessage[any]{
+				IMessageBase: chatBase,
+				Content:      content,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeCodexToolCall):
+		next, _ := messageContentAs[chat.CodexToolCallUpdate](content)
+		return &chat.IMessageCodexToolCall{
+			IMessage: chat.IMessage[chat.CodexToolCallUpdate]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypePlan):
+		next, _ := messageContentAs[chat.IMessagePlanContent](content)
+		return &chat.IMessagePlan{
+			IMessage: chat.IMessage[chat.IMessagePlanContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeThinking):
+		next, _ := messageContentAs[chat.IMessageThinkingContent](content)
+		return &chat.IMessageThinking{
+			IMessage: chat.IMessage[chat.IMessageThinkingContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeAvailableCommands):
+		next, _ := messageContentAs[chat.IMessageAvailableCommandsContent](content)
+		return &chat.IMessageAvailableCommands{
+			IMessage: chat.IMessage[chat.IMessageAvailableCommandsContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeSkillSuggest):
+		next, _ := messageContentAs[chat.IMessageSkillSuggestContent](content)
+		return &chat.IMessageSkillSuggest{
+			IMessage: chat.IMessage[chat.IMessageSkillSuggestContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	case database.TMessageType(chat.TMessageTypeCronTrigger):
+		next, _ := messageContentAs[chat.IMessageCronTriggerContent](content)
+		return &chat.IMessageCronTrigger{
+			IMessage: chat.IMessage[chat.IMessageCronTriggerContent]{
+				IMessageBase: chatBase,
+				Content:      next,
+			},
+		}
+	default:
+		return &chat.IMessage[any]{
+			IMessageBase: chatBase,
+			Content:      content,
+		}
+	}
+}
+
+func messageToChatBase(base *database.IMessageBase) chat.IMessageBase {
+	if base == nil {
+		return chat.IMessageBase{}
+	}
+
+	return chat.IMessageBase{
+		ID:             base.ID,
+		MsgID:          messageCloneStringPtr(base.MsgID),
+		ConversationID: base.ConversationID,
+		Type:           chat.TMessageType(base.Type),
+		CreatedAt:      messageCloneInt64Ptr(base.CreatedAt),
+		Position:       messageToChatPositionPtr(base.Position),
+		Status:         messageToChatStatusPtr(base.Status),
+		Hidden:         messageCloneBoolPtr(base.Hidden),
+	}
+}
+
+func messageTextContent(value any) chat.IMessageTextContent {
+	content, ok := messageContentAs[chat.IMessageTextContent](value)
+	if ok {
+		return content
+	}
+
+	if text, ok := value.(string); ok {
+		return chat.IMessageTextContent{Content: text}
+	}
+
+	return chat.IMessageTextContent{Content: messageValueString(value, "content")}
+}
+
+func messageContentAs[T any](value any) (T, bool) {
+	var zero T
+	if typed, ok := value.(T); ok {
+		return typed, true
+	}
+
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return zero, false
+	}
+
+	var decoded T
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return zero, false
+	}
+
+	return decoded, true
+}
+
+func messageToDatabasePositionPtr(value *chat.MessagePosition) *database.MessagePosition {
+	if value == nil {
+		return nil
+	}
+
+	converted := database.MessagePosition(*value)
+	return &converted
+}
+
+func messageToDatabaseStatusPtr(value *chat.MessageStatus) *database.MessageStatus {
+	if value == nil {
+		return nil
+	}
+
+	converted := database.MessageStatus(*value)
+	return &converted
+}
+
+func messageToChatPositionPtr(value *database.MessagePosition) *chat.MessagePosition {
+	if value == nil {
+		return nil
+	}
+
+	converted := chat.MessagePosition(*value)
+	return &converted
+}
+
+func messageToChatStatusPtr(value *database.MessageStatus) *chat.MessageStatus {
+	if value == nil {
+		return nil
+	}
+
+	converted := chat.MessageStatus(*value)
+	return &converted
+}
+
+func messageCloneStringPtr(value *string) *string {
+	if value == nil {
+		return nil
+	}
+
+	clone := *value
+	return &clone
+}
+
+func messageCloneInt64Ptr(value *int64) *int64 {
+	if value == nil {
+		return nil
+	}
+
+	clone := *value
+	return &clone
+}
+
+func messageCloneBoolPtr(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+
+	clone := *value
+	return &clone
 }

@@ -173,7 +173,7 @@ func (tool *WebSearchTool) CreateInvocation(
 
 	return &WebSearchInvocation{
 		BaseToolInvocation: BaseToolInvocation[WebSearchToolParams, WebSearchToolResult]{
-			ParamsValue: params,
+			params: params,
 		},
 		dedicatedConfig: tool.dedicatedConfig,
 	}

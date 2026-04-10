@@ -20,13 +20,6 @@ type PartListUnion any
 type DiffUpdateResult any
 type ToolResultDisplay any
 
-type ToolErrorType string
-
-const (
-	ToolErrorTypeInvalidToolParams ToolErrorType = "INVALID_TOOL_PARAMS"
-	ToolErrorTypeExecutionFailed   ToolErrorType = "EXECUTION_FAILED"
-)
-
 type FunctionDeclaration struct {
 	Name                 string `json:"name"`
 	Description          string `json:"description"`
@@ -60,11 +53,14 @@ type ToolInvocation[TParams any, TResult ToolResultProvider] interface {
 }
 
 type BaseToolInvocation[TParams any, TResult ToolResultProvider] struct {
-	ParamsValue TParams
+	params          TParams
+	messageBus      any
+	toolName        *string
+	toolDisplayName *string
 }
 
 func (i *BaseToolInvocation[TParams, TResult]) Params() TParams {
-	return i.ParamsValue
+	return i.params
 }
 
 func (i *BaseToolInvocation[TParams, TResult]) ToolLocations() []ToolLocation {
@@ -227,6 +223,7 @@ type BaseDeclarativeTool[TParams any, TResult ToolResultProvider] struct {
 	description                 string
 	kind                        Kind
 	parameterSchema             any
+	messageBus                  any
 	isOutputMarkdown            bool
 	canUpdateOutput             bool
 	validateToolParamValuesFunc func(params TParams) string

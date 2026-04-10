@@ -523,7 +523,7 @@ func (c *AcpConnection) setupChildProcessHandlers(backend string) error {
 	}
 
 	stderrState := &stderrCapture{}
-	go captureStderr(child.Stderr, backend, stderrState)
+	go captureStderr(child.Stderr, backend, stderrState, c.handleRuntimeStderrChunk)
 	go c.readStdoutLoop(child.Stdout)
 
 	processExitCh := make(chan processExitState, 1)
@@ -1639,6 +1639,30 @@ func (c *AcpConnection) drainPendingRequestsLocked() []*PendingRequest {
 	return pending
 }
 
+func (c *AcpConnection) failPendingRequestsByMethod(method string, err error) bool {
+	if strings.TrimSpace(method) == "" || err == nil {
+		return false
+	}
+
+	c.mu.Lock()
+	pending := make([]*PendingRequest, 0)
+	for id, request := range c.pendingRequests {
+		if request == nil || request.method != method {
+			continue
+		}
+
+		pending = append(pending, request)
+		delete(c.pendingRequests, id)
+	}
+	c.mu.Unlock()
+
+	for _, request := range pending {
+		request.complete(nil, err)
+	}
+
+	return len(pending) > 0
+}
+
 func (c *AcpConnection) readStdoutLoop(stdout io.ReadCloser) {
 	if stdout == nil {
 		return
@@ -1668,7 +1692,18 @@ func (c *AcpConnection) readStdoutLoop(stdout io.ReadCloser) {
 	}
 }
 
-func captureStderr(stderr io.ReadCloser, backend string, state *stderrCapture) {
+func (c *AcpConnection) handleRuntimeStderrChunk(chunk string) {
+	runtimeErr := acpRuntimeStderrError(chunk)
+	if runtimeErr == nil {
+		return
+	}
+
+	if c.failPendingRequestsByMethod("session/prompt", runtimeErr) {
+		c.stopPromptKeepalive()
+	}
+}
+
+func captureStderr(stderr io.ReadCloser, backend string, state *stderrCapture, onChunk func(chunk string)) {
 	if stderr == nil {
 		return
 	}
@@ -1681,25 +1716,64 @@ func captureStderr(stderr io.ReadCloser, backend string, state *stderrCapture) {
 		chunk, err := reader.ReadString('\n')
 		if chunk != "" {
 			log.Printf("[ACP %s STDERR]: %s", backend, strings.TrimRight(chunk, "\n"))
-			state.mu.Lock()
-			if len(state.head) < stderrHeadMax {
-				state.head += chunk
-				if len(state.head) > stderrHeadMax {
-					state.head = state.head[:stderrHeadMax]
+			if onChunk != nil {
+				onChunk(chunk)
+			}
+			if state != nil {
+				state.mu.Lock()
+				if len(state.head) < stderrHeadMax {
+					state.head += chunk
+					if len(state.head) > stderrHeadMax {
+						state.head = state.head[:stderrHeadMax]
+					}
 				}
-			}
 
-			state.tail += chunk
-			if len(state.tail) > stderrTailMax {
-				state.tail = state.tail[len(state.tail)-stderrTailMax:]
+				state.tail += chunk
+				if len(state.tail) > stderrTailMax {
+					state.tail = state.tail[len(state.tail)-stderrTailMax:]
+				}
+				state.mu.Unlock()
 			}
-			state.mu.Unlock()
 		}
 
 		if err != nil {
 			return
 		}
 	}
+}
+
+func acpRuntimeStderrError(chunk string) error {
+	trimmed := strings.TrimSpace(chunk)
+	if trimmed == "" {
+		return nil
+	}
+
+	lower := strings.ToLower(trimmed)
+	switch {
+	case strings.Contains(lower, "usagelimitexceeded"),
+		strings.Contains(lower, "you've hit your usage limit"),
+		strings.Contains(lower, "purchase more credits"),
+		strings.Contains(lower, "upgrade to pro"):
+		return errors.New(acpCleanRuntimeStderrMessage(trimmed))
+	case strings.Contains(lower, "authentication failed"),
+		strings.Contains(lower, "not authenticated"),
+		strings.Contains(lower, "invalid api key"),
+		strings.Contains(lower, "api key not found"):
+		return errors.New(acpCleanRuntimeStderrMessage(trimmed))
+	default:
+		return nil
+	}
+}
+
+func acpCleanRuntimeStderrMessage(message string) string {
+	const turnErrorPrefix = "Unhandled error during turn:"
+
+	trimmed := strings.TrimSpace(message)
+	if index := strings.Index(trimmed, turnErrorPrefix); index >= 0 {
+		trimmed = strings.TrimSpace(trimmed[index+len(turnErrorPrefix):])
+	}
+
+	return trimmed
 }
 
 func (s *stderrCapture) combined() string {

@@ -78,7 +78,7 @@ func base64URLEncode(value []byte) string {
 	return base64.RawURLEncoding.EncodeToString(value)
 }
 
-func intPtr(value int) *int {
+func deviceIdentityIntPtr(value int) *int {
 	return &value
 }
 
@@ -218,7 +218,7 @@ func tryLoadDeviceIdentity(filePath string) (DeviceIdentity, bool) {
 
 	if derivedID != "" && derivedID != *parsed.DeviceID {
 		updated := storedIdentity{
-			Version:       intPtr(deviceIdentityVersion),
+			Version:       deviceIdentityIntPtr(deviceIdentityVersion),
 			DeviceID:      stringPtr(derivedID),
 			PublicKeyPEM:  parsed.PublicKeyPEM,
 			PrivateKeyPEM: parsed.PrivateKeyPEM,
@@ -265,7 +265,7 @@ func LoadOrCreateDeviceIdentity(filePath ...string) (DeviceIdentity, error) {
 
 	createdAtMs := time.Now().UnixMilli()
 	stored := storedIdentity{
-		Version:       intPtr(deviceIdentityVersion),
+		Version:       deviceIdentityIntPtr(deviceIdentityVersion),
 		DeviceID:      stringPtr(identity.DeviceID),
 		PublicKeyPEM:  stringPtr(identity.PublicKeyPEM),
 		PrivateKeyPEM: stringPtr(identity.PrivateKeyPEM),

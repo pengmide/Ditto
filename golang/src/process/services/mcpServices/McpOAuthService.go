@@ -57,14 +57,14 @@ type mcpOAuthHTTPResponse interface {
 	Header(name string) *string
 }
 
-type IMcpServerTransport struct {
+type mcpOAuthServerTransport struct {
 	Type string  `json:"type"`
 	URL  *string `json:"url,omitempty"`
 }
 
-type IMcpServer struct {
-	Name      string              `json:"name"`
-	Transport IMcpServerTransport `json:"transport"`
+type mcpOAuthServer struct {
+	Name      string                  `json:"name"`
+	Transport mcpOAuthServerTransport `json:"transport"`
 }
 
 type OAuthStatus struct {
@@ -113,7 +113,7 @@ func NewMcpOAuthService() *McpOAuthService {
 	return service
 }
 
-func (s *McpOAuthService) CheckOAuthStatus(server IMcpServer) OAuthStatus {
+func (s *McpOAuthService) CheckOAuthStatus(server mcpOAuthServer) OAuthStatus {
 	tryAuthenticated := OAuthStatus{
 		IsAuthenticated: true,
 		NeedsLogin:      false,
@@ -197,7 +197,7 @@ func (s *McpOAuthService) CheckOAuthStatus(server IMcpServer) OAuthStatus {
 	return tryAuthenticated
 }
 
-func (s *McpOAuthService) Login(server IMcpServer, oauthConfig *MCPOAuthConfig) OAuthLoginResult {
+func (s *McpOAuthService) Login(server mcpOAuthServer, oauthConfig *MCPOAuthConfig) OAuthLoginResult {
 	if server.Transport.Type != "http" && server.Transport.Type != "sse" {
 		errorText := "OAuth only supported for HTTP/SSE transport"
 		return OAuthLoginResult{
@@ -245,7 +245,7 @@ func (s *McpOAuthService) Login(server IMcpServer, oauthConfig *MCPOAuthConfig) 
 	return OAuthLoginResult{Success: true}
 }
 
-func (s *McpOAuthService) GetValidToken(server IMcpServer, oauthConfig *MCPOAuthConfig) *string {
+func (s *McpOAuthService) GetValidToken(server mcpOAuthServer, oauthConfig *MCPOAuthConfig) *string {
 	config := MCPOAuthConfig{
 		Enabled: true,
 	}

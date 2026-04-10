@@ -1,0 +1,8 @@
+# import config
+packagefile ditto-golang/src/process/channels=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/bd/bdbf6c10ce0b20f06029c2e45d3fe4c54c6d13b4f5eb81340b1b4cd7a82192ed-d
+packagefile ditto-golang/src/process/channels/plugins/dingtalk=/Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-run/go-build3195932312/b260/_pkg_.a
+packagefile ditto-golang/src/process/channels/plugins/telegram=/Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-run/go-build3195932312/b263/_pkg_.a
+packagefile ditto-golang/src/process/channels/plugins/weixin=/Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-run/go-build3195932312/b264/_pkg_.a
+packagefile fmt=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/7d/7d74fbbfe6eadca42dba3961764792024e96f2590e6637c1a733bd87c9afb24e-d
+packagefile log=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/16/163d1004cb0afa674ed7e31610038e6b5e8e3b45e87496e64ace8dc1c08ebfca-d
+packagefile sync=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/0d/0d22601a0aa1fc0769beff5be9c51aaa0579615d9d5258c661dba4756970f62d-d

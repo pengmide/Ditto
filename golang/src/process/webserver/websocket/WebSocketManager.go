@@ -57,6 +57,7 @@ type WebSocketManager struct {
 	clientsMu      sync.RWMutex
 	heartbeatTimer *time.Ticker
 	heartbeatStop  chan struct{}
+	onMessage      OnMessageCallback
 }
 
 // NewWebSocketManager creates a new WebSocketManager instance.
@@ -79,14 +80,22 @@ type OnMessageCallback func(name string, data any, ws WebSocketConn)
 
 // SetupConnectionHandler sets up the connection handler.
 func (manager *WebSocketManager) SetupConnectionHandler(onMessage OnMessageCallback) {
-	// TODO(refactor-go): This method should be called by the HTTP server when a WebSocket
-	// connection is requested. The actual HTTP handler setup is external to this file.
-	// Usage example:
-	//   http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-	//       ws, err := manager.wss.Upgrade(w, r, nil)
-	//       if err != nil { return }
-	//       manager.handleConnection(ws, r, onMessage)
-	//   })
+	manager.onMessage = onMessage
+}
+
+// HandleConnection exposes the external HTTP upgrade entrypoint while keeping
+// the mirrored connection lifecycle inside this file.
+func (manager *WebSocketManager) HandleConnection(ws WebSocketConn, req *http.Request) {
+	if manager == nil || ws == nil || req == nil {
+		return
+	}
+
+	onMessage := manager.onMessage
+	if onMessage == nil {
+		onMessage = func(string, any, WebSocketConn) {}
+	}
+
+	manager.handleConnection(ws, req, onMessage)
 }
 
 // handleConnection handles a new WebSocket connection.

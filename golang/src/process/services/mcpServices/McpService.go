@@ -24,86 +24,10 @@ import (
 
 type AcpBackend string
 
-type McpSource string
-
-const (
-	McpSourceClaude    McpSource = "claude"
-	McpSourceCodebuddy McpSource = "codebuddy"
-	McpSourceQwen      McpSource = "qwen"
-	McpSourceIflow     McpSource = "iflow"
-	McpSourceGemini    McpSource = "gemini"
-	McpSourceAionui    McpSource = "aionui"
-	McpSourceCodex     McpSource = "codex"
-	McpSourceAionrs    McpSource = "aionrs"
-)
-
-type IMcpTool struct {
-	Name        string  `json:"name"`
-	Description *string `json:"description,omitempty"`
-	InputSchema any     `json:"inputSchema,omitempty"`
-}
-
-type IMcpServer struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Description   *string    `json:"description,omitempty"`
-	Enabled       bool       `json:"enabled"`
-	Transport     any        `json:"transport"`
-	Tools         []IMcpTool `json:"tools,omitempty"`
-	Status        *string    `json:"status,omitempty"`
-	LastConnected *int64     `json:"lastConnected,omitempty"`
-	CreatedAt     int64      `json:"createdAt"`
-	UpdatedAt     int64      `json:"updatedAt"`
-	OriginalJSON  string     `json:"originalJson"`
-	Builtin       *bool      `json:"builtin,omitempty"`
-}
-
-type McpConnectionTestResult struct {
-	Success         bool       `json:"success"`
-	Tools           []IMcpTool `json:"tools,omitempty"`
-	Error           *string    `json:"error,omitempty"`
-	NeedsAuth       *bool      `json:"needsAuth,omitempty"`
-	AuthMethod      *string    `json:"authMethod,omitempty"`
-	WWWAuthenticate *string    `json:"wwwAuthenticate,omitempty"`
-}
-
-type McpOperationResult struct {
-	Success bool    `json:"success"`
-	Error   *string `json:"error,omitempty"`
-}
-
-type DetectedMcpServer struct {
-	Source  McpSource    `json:"source"`
-	Servers []IMcpServer `json:"servers"`
-}
-
-type McpSyncAgentResult struct {
-	Agent   string  `json:"agent"`
-	Success bool    `json:"success"`
-	Error   *string `json:"error,omitempty"`
-}
-
-type McpSyncResult struct {
-	Success bool                 `json:"success"`
-	Results []McpSyncAgentResult `json:"results"`
-}
-
 type AgentConfig struct {
 	Backend AcpBackend `json:"backend"`
 	Name    string     `json:"name"`
 	CliPath *string    `json:"cliPath,omitempty"`
-}
-
-// IMcpProtocol mirrors the protocol imported from McpProtocol.ts.
-//
-// TODO(refactor-go): Replace this placeholder with the real protocol from
-// golang/src/process/services/mcpServices/McpProtocol.go.
-type IMcpProtocol interface {
-	DetectMcpServers(cliPath ...string) []IMcpServer
-	GetSupportedTransports() []string
-	TestMcpConnection(serverOrTransport any) (McpConnectionTestResult, error)
-	InstallMcpServers(mcpServers []IMcpServer) McpOperationResult
-	RemoveMcpServer(mcpServerName string) McpOperationResult
 }
 
 type detectionTarget struct {

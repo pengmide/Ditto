@@ -12,19 +12,15 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	commonplatform "ditto-golang/src/common/platform"
 	authmiddleware "ditto-golang/src/process/webserver/auth/middleware"
-	webconfig "ditto-golang/src/process/webserver/config"
-	webmiddleware "ditto-golang/src/process/webserver/middleware"
-	webtypes "ditto-golang/src/process/webserver/types"
 )
 
 // TODO(refactor-go): Replace the runtime abstractions below with the concrete
@@ -42,12 +38,6 @@ const (
 	staticRoutesPageRateLimitMax    = 300
 	staticRoutesPageRateLimitWindow = 60 * 1000 // 60 seconds
 	staticRoutesProxyTimeout        = 30 * time.Second
-)
-
-var (
-	// spaRoutePattern matches SPA sub-routes (React Router paths)
-	// Matches paths that don't start with api, static, assets and don't have file extensions
-	spaRoutePattern = regexp.MustCompile(`^/(?!api|static|assets)(?!.*\.[a-zA-Z0-9]+$).*`)
 )
 
 // StaticRoutesNextFunction mirrors Express next(err?) callbacks.
@@ -148,21 +138,34 @@ func parseURL(url string) (parsedURL, error) {
 // TODO(refactor-go): This should use getPlatformServices from
 // golang/src/common/platform/IPlatformServices.go.
 func resolveRendererPath() (staticRoot string, indexHtml string, ok bool) {
-	runtime := currentStaticRoutesRuntime()
-	if runtime.GetPlatformServices == nil {
+	services := commonplatform.GetPlatformServices()
+	if services == nil || services.Paths == nil {
 		return "", "", false
 	}
 
-	appPath := runtime.GetPlatformServices().Paths().GetAppPath()
-	if appPath == "" {
+	appPath := services.Paths.GetAppPath()
+	if appPath == nil || *appPath == "" {
 		return "", "", false
 	}
 
-	staticRoot = filepath.Join(appPath, "out", "renderer")
-	indexHtml = filepath.Join(staticRoot, "index.html")
+	candidates := []struct {
+		staticRoot string
+		indexHTML  string
+	}{
+		{
+			staticRoot: filepath.Join(*appPath, "out", "renderer"),
+			indexHTML:  filepath.Join(*appPath, "out", "renderer", "index.html"),
+		},
+		{
+			staticRoot: filepath.Join(filepath.Dir(*appPath), "out", "renderer"),
+			indexHTML:  filepath.Join(filepath.Dir(*appPath), "out", "renderer", "index.html"),
+		},
+	}
 
-	if _, err := os.Stat(indexHtml); err == nil {
-		return staticRoot, indexHtml, true
+	for _, candidate := range candidates {
+		if _, err := os.Stat(candidate.indexHTML); err == nil {
+			return candidate.staticRoot, candidate.indexHTML, true
+		}
 	}
 
 	return "", "", false
@@ -272,9 +275,11 @@ func registerProductionStaticRoutes(
 		// Check token validity
 		token := extractTokenFromStaticRequest(req)
 		if token != nil {
-			// TODO(refactor-go): Use authmiddleware.TokenMiddleware.IsTokenValid
-			// For now, we assume the token check happens elsewhere
-			_ = token
+			if !authmiddleware.TokenMiddleware.IsTokenValid(token) {
+				// Keep parity with the TS flow: invalid cookie/session should not
+				// block loading the login page, but it should stop being trusted.
+				token = nil
+			}
 		}
 
 		htmlContent, err := os.ReadFile(indexHtmlPath)
@@ -295,7 +300,7 @@ func registerProductionStaticRoutes(
 	// Use a pattern that doesn't match /api, /static, /assets, or files with extensions
 	app.Get("/*", pageRateLimiter, func(req StaticRoutesRequest, res StaticRoutesResponse, next StaticRoutesNextFunction) {
 		url := req.URL()
-		if !spaRoutePattern.MatchString(url) {
+		if !isSPARoute(url) {
 			next(nil)
 			return
 		}
@@ -350,4 +355,32 @@ func RegisterStaticRoutes(app StaticRoutesApp) {
 	log.Printf("[WebUI] No renderer build found, proxying to Vite dev server at http://localhost:%d", vitePort)
 	proxy := createViteDevProxy()
 	app.Use(proxy)
+}
+
+func isSPARoute(url string) bool {
+	pathOnly := url
+	if index := strings.IndexAny(pathOnly, "?#"); index >= 0 {
+		pathOnly = pathOnly[:index]
+	}
+
+	if pathOnly == "" {
+		pathOnly = "/"
+	}
+
+	if !strings.HasPrefix(pathOnly, "/") {
+		return false
+	}
+
+	if strings.HasPrefix(pathOnly, "/api") ||
+		strings.HasPrefix(pathOnly, "/static") ||
+		strings.HasPrefix(pathOnly, "/assets") {
+		return false
+	}
+
+	lastSegment := pathOnly
+	if index := strings.LastIndex(pathOnly, "/"); index >= 0 {
+		lastSegment = pathOnly[index+1:]
+	}
+
+	return !strings.Contains(lastSegment, ".")
 }

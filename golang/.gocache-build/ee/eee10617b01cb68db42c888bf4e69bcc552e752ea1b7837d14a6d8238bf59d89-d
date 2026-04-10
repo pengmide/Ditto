@@ -1,0 +1,10 @@
+./AcpAdapterResolver.go
+./AssistantResolver.go
+./ChannelPluginResolver.go
+./I18nResolver.go
+./McpServerResolver.go
+./ModelProviderResolver.go
+./SettingsTabResolver.go
+./SkillResolver.go
+./ThemeResolver.go
+./WebuiResolver.go

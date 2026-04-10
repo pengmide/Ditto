@@ -13,14 +13,6 @@ import (
 	"sync"
 )
 
-// TODO(refactor-go): Replace the file-local placeholders below with the direct
-// Go mirrors of the corresponding @office-ai/aioncli-core types once they are
-// available in this repository.
-
-type AbortSignal any
-
-type Config struct{}
-
 type EditorType string
 
 type CoreStatus string

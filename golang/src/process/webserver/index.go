@@ -7,9 +7,14 @@
 package webserver
 
 import (
+	"bytes"
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -22,6 +27,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	webconfig "ditto-golang/src/process/webserver/config"
+	webtypes "ditto-golang/src/process/webserver/types"
 )
 
 // This file mirrors src/process/webserver/index.ts.
@@ -47,6 +55,7 @@ const (
 	webServerDefaultPort          = 3000
 	webServerPortRetrySpan        = 10
 	webServerDefaultAdminUsername = "admin"
+	webServerDefaultAdminPassword = "ab123456"
 	webServerCurlCommand          = "curl -s --max-time 2 ifconfig.me || curl -s --max-time 2 api.ipify.org"
 )
 
@@ -55,7 +64,7 @@ var webServerIPv4Pattern = regexp.MustCompile(`^(\d{1,3}\.){3}\d{1,3}$`)
 // DEFAULT_ADMIN_USERNAME mirrors AUTH_CONFIG.DEFAULT_USER.USERNAME.
 const DEFAULT_ADMIN_USERNAME = webServerDefaultAdminUsername
 
-// Store initial password in memory for first-time display only.
+// Store default password in memory for display.
 var initialAdminPassword *string
 
 type QRCodeTerminal interface {
@@ -120,61 +129,1070 @@ var runtimeServerConfig = &webServerServerConfig{
 	allowRemote: false,
 }
 
-type webServerMiddleware func(http.Handler) http.Handler
+type webServerLayerHandler func(*webServerRequest, *webServerResponse, func(error))
+
+type webServerLayer struct {
+	method  string
+	pattern string
+	prefix  bool
+	handler webServerLayerHandler
+}
+
+type webServerPathMatch struct {
+	params      map[string]string
+	matched     bool
+	mountedPath string
+}
 
 type webServerApp struct {
-	mux         *http.ServeMux
-	middlewares []webServerMiddleware
+	layers           []webServerLayer
+	webSocketHandler http.Handler
 }
 
 func newWebServerApp() *webServerApp {
 	return &webServerApp{
-		mux:         http.NewServeMux(),
-		middlewares: make([]webServerMiddleware, 0),
+		layers:           make([]webServerLayer, 0),
+		webSocketHandler: nil,
 	}
-}
-
-func (app *webServerApp) Use(middlewares ...webServerMiddleware) {
-	if app == nil {
-		return
-	}
-	app.middlewares = append(app.middlewares, middlewares...)
 }
 
 func (app *webServerApp) Get(path string, handler http.HandlerFunc) {
-	app.handle(http.MethodGet, path, handler)
+	app.registerHTTPRoute(http.MethodGet, path, handler)
 }
 
 func (app *webServerApp) Post(path string, handler http.HandlerFunc) {
-	app.handle(http.MethodPost, path, handler)
+	app.registerHTTPRoute(http.MethodPost, path, handler)
 }
 
-func (app *webServerApp) handle(method string, path string, handler http.HandlerFunc) {
+func (app *webServerApp) registerLayer(
+	method string,
+	pattern string,
+	prefix bool,
+	handler webServerLayerHandler,
+) {
 	if app == nil || handler == nil {
 		return
 	}
 
-	finalHandler := http.Handler(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != method {
-			http.NotFound(writer, request)
-			return
-		}
-		handler(writer, request)
-	}))
+	app.layers = append(app.layers, webServerLayer{
+		method:  method,
+		pattern: pattern,
+		prefix:  prefix,
+		handler: handler,
+	})
+}
 
-	for index := len(app.middlewares) - 1; index >= 0; index-- {
-		finalHandler = app.middlewares[index](finalHandler)
+func (app *webServerApp) registerHTTPRoute(method string, path string, handler http.HandlerFunc) {
+	if app == nil || handler == nil {
+		return
 	}
 
-	app.mux.Handle(path, finalHandler)
+	app.registerLayer(method, path, false, func(request *webServerRequest, response *webServerResponse, _ func(error)) {
+		handler(response, request.raw)
+	})
 }
 
 func (app *webServerApp) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	if app == nil || app.mux == nil {
+	if app == nil {
 		http.NotFound(writer, request)
 		return
 	}
-	app.mux.ServeHTTP(writer, request)
+
+	if app.webSocketHandler != nil && webServerIsWebSocketUpgrade(request) {
+		app.webSocketHandler.ServeHTTP(writer, request)
+		return
+	}
+
+	webRequest := newWebServerRequest(request)
+	webResponse := newWebServerResponse(writer, webRequest)
+	defer webResponse.finalize()
+
+	index := 0
+	var dispatch func(error)
+	dispatch = func(err error) {
+		if webResponse.finished {
+			return
+		}
+
+		if err != nil {
+			log.Printf("[webserver] request handler error: %v", err)
+			if !webResponse.HeadersSent() {
+				webResponse.Header().Set("Content-Type", "application/json; charset=utf-8")
+				webResponse.Status(http.StatusInternalServerError)
+				webResponse.EndString(`{"success":false,"error":"Internal Server Error"}`)
+			}
+			return
+		}
+
+		for index < len(app.layers) {
+			layer := app.layers[index]
+			index++
+
+			if layer.method != "" && layer.method != request.Method {
+				continue
+			}
+
+			match := webServerMatchPath(layer.pattern, webRequest.Path(), layer.prefix)
+			if !match.matched {
+				continue
+			}
+
+			previousParams := webRequest.cloneParams()
+			previousPathState := webRequest.clonePathState()
+			webRequest.mergeParams(match.params)
+			if layer.prefix {
+				webRequest.setMountedPath(match.mountedPath)
+			}
+			layer.handler(webRequest, webResponse, func(nextErr error) {
+				webRequest.setParams(previousParams)
+				webRequest.setPathState(previousPathState)
+				dispatch(nextErr)
+			})
+			return
+		}
+
+		if !webResponse.HeadersSent() && !webResponse.finished {
+			http.NotFound(webResponse, request)
+		}
+	}
+
+	dispatch(nil)
+}
+
+func (app *webServerApp) setWebSocketHandler(handler http.Handler) {
+	if app == nil {
+		return
+	}
+
+	app.webSocketHandler = handler
+}
+
+type webServerRequest struct {
+	raw              *http.Request
+	params           map[string]string
+	pathOverridden   bool
+	pathOverride     string
+	urlOverride      string
+	bodyMu           sync.Mutex
+	rawBody          []byte
+	rawBodyLoaded    bool
+	parsedBody       any
+	parsedBodyLoaded bool
+	uploadedFile     any
+	cookies          map[string]string
+	cookiesLoaded    bool
+	user             *webtypes.RequestUser
+	csrfToken        *string
+	closeMu          sync.Mutex
+	closeCallbacks   []func()
+	closeWatchOnce   sync.Once
+}
+
+func newWebServerRequest(raw *http.Request) *webServerRequest {
+	return &webServerRequest{
+		raw:            raw,
+		params:         make(map[string]string),
+		closeCallbacks: make([]func(), 0),
+	}
+}
+
+func (request *webServerRequest) Path() string {
+	if request == nil {
+		return "/"
+	}
+
+	if request.pathOverridden {
+		if strings.TrimSpace(request.pathOverride) == "" {
+			return "/"
+		}
+		return request.pathOverride
+	}
+
+	if request.raw == nil || request.raw.URL == nil {
+		return "/"
+	}
+
+	if request.raw.URL.Path == "" {
+		return "/"
+	}
+
+	return request.raw.URL.Path
+}
+
+func (request *webServerRequest) URL() string {
+	if request == nil {
+		return "/"
+	}
+
+	if request.pathOverridden {
+		if strings.TrimSpace(request.urlOverride) == "" {
+			return request.Path()
+		}
+		return request.urlOverride
+	}
+
+	if request.raw == nil || request.raw.URL == nil {
+		return "/"
+	}
+
+	if uri := request.raw.URL.RequestURI(); uri != "" {
+		return uri
+	}
+
+	return request.Path()
+}
+
+func (request *webServerRequest) RawQuery() string {
+	if request == nil || request.raw == nil || request.raw.URL == nil {
+		return ""
+	}
+
+	return request.raw.URL.RawQuery
+}
+
+func (request *webServerRequest) Method() string {
+	if request == nil || request.raw == nil {
+		return ""
+	}
+
+	return request.raw.Method
+}
+
+func (request *webServerRequest) Header(name string) string {
+	if request == nil || request.raw == nil {
+		return ""
+	}
+
+	return request.raw.Header.Get(name)
+}
+
+func (request *webServerRequest) Headers() map[string]string {
+	if request == nil || request.raw == nil {
+		return map[string]string{}
+	}
+
+	headers := make(map[string]string, len(request.raw.Header))
+	for key, values := range request.raw.Header {
+		if len(values) == 0 {
+			headers[key] = ""
+			continue
+		}
+		headers[key] = values[0]
+	}
+
+	return headers
+}
+
+func (request *webServerRequest) HeaderMap() http.Header {
+	if request == nil || request.raw == nil {
+		return http.Header{}
+	}
+
+	return request.raw.Header
+}
+
+func (request *webServerRequest) Body() any {
+	request.bodyMu.Lock()
+	defer request.bodyMu.Unlock()
+
+	if request.parsedBodyLoaded {
+		return request.parsedBody
+	}
+
+	rawBody := request.ensureRawBodyLocked()
+	contentType := strings.ToLower(request.Header("Content-Type"))
+
+	switch {
+	case len(rawBody) == 0:
+		request.parsedBody = nil
+	case strings.Contains(contentType, "application/json"):
+		var parsed any
+		if err := json.Unmarshal(rawBody, &parsed); err == nil {
+			request.parsedBody = parsed
+		} else {
+			request.parsedBody = map[string]any{}
+		}
+	case strings.Contains(contentType, "application/x-www-form-urlencoded"):
+		request.parsedBody = webServerParseFormEncodedBody(rawBody)
+	default:
+		var parsed any
+		if err := json.Unmarshal(rawBody, &parsed); err == nil {
+			request.parsedBody = parsed
+		} else {
+			request.parsedBody = string(rawBody)
+		}
+	}
+
+	request.parsedBodyLoaded = true
+	return request.parsedBody
+}
+
+func (request *webServerRequest) BodyValue(name string) any {
+	body, ok := request.Body().(map[string]any)
+	if !ok {
+		return nil
+	}
+
+	return body[name]
+}
+
+func (request *webServerRequest) BodyReader() io.Reader {
+	request.bodyMu.Lock()
+	defer request.bodyMu.Unlock()
+
+	rawBody := request.ensureRawBodyLocked()
+	return bytes.NewReader(rawBody)
+}
+
+func (request *webServerRequest) QueryValue(name string) string {
+	if request == nil || request.raw == nil || request.raw.URL == nil {
+		return ""
+	}
+
+	return request.raw.URL.Query().Get(name)
+}
+
+func (request *webServerRequest) Param(name string) string {
+	if request == nil {
+		return ""
+	}
+
+	return request.params[name]
+}
+
+func (request *webServerRequest) UploadedFile() any {
+	if request == nil {
+		return nil
+	}
+
+	request.bodyMu.Lock()
+	defer request.bodyMu.Unlock()
+
+	return request.uploadedFile
+}
+
+func (request *webServerRequest) IP() string {
+	if request == nil || request.raw == nil {
+		return ""
+	}
+
+	forwardedFor := request.raw.Header.Get("X-Forwarded-For")
+	if forwardedFor != "" {
+		parts := strings.Split(forwardedFor, ",")
+		if len(parts) > 0 {
+			return strings.TrimSpace(parts[0])
+		}
+	}
+
+	realIP := strings.TrimSpace(request.raw.Header.Get("X-Real-IP"))
+	if realIP != "" {
+		return realIP
+	}
+
+	return request.RemoteAddress()
+}
+
+func (request *webServerRequest) RemoteAddress() string {
+	if request == nil || request.raw == nil {
+		return ""
+	}
+
+	host, _, err := net.SplitHostPort(strings.TrimSpace(request.raw.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+
+	return strings.TrimSpace(request.raw.RemoteAddr)
+}
+
+func (request *webServerRequest) User() *webtypes.RequestUser {
+	if request == nil || request.user == nil {
+		return nil
+	}
+
+	clone := *request.user
+	return &clone
+}
+
+func (request *webServerRequest) SetUser(user webtypes.RequestUser) {
+	if request == nil {
+		return
+	}
+
+	clone := user
+	request.user = &clone
+}
+
+func (request *webServerRequest) UserID() *string {
+	user := request.User()
+	if user == nil || user.ID == "" {
+		return nil
+	}
+
+	userID := user.ID
+	return &userID
+}
+
+func (request *webServerRequest) Cookies() map[string]string {
+	if request == nil {
+		return map[string]string{}
+	}
+
+	request.bodyMu.Lock()
+	defer request.bodyMu.Unlock()
+
+	if request.cookiesLoaded {
+		return webServerCloneStringMap(request.cookies)
+	}
+
+	request.cookies = make(map[string]string)
+	if request.raw != nil {
+		for _, cookie := range request.raw.Cookies() {
+			request.cookies[cookie.Name] = cookie.Value
+		}
+	}
+	request.cookiesLoaded = true
+
+	return webServerCloneStringMap(request.cookies)
+}
+
+func (request *webServerRequest) Cookie(name string) string {
+	if request == nil {
+		return ""
+	}
+
+	request.bodyMu.Lock()
+	defer request.bodyMu.Unlock()
+
+	if !request.cookiesLoaded {
+		request.cookies = make(map[string]string)
+		if request.raw != nil {
+			for _, cookie := range request.raw.Cookies() {
+				request.cookies[cookie.Name] = cookie.Value
+			}
+		}
+		request.cookiesLoaded = true
+	}
+
+	return request.cookies[name]
+}
+
+func (request *webServerRequest) CSRFToken() *string {
+	if request == nil {
+		return nil
+	}
+
+	if request.csrfToken != nil {
+		token := *request.csrfToken
+		return &token
+	}
+
+	if existing := strings.TrimSpace(request.Cookie(webconfig.CSRF_COOKIE_NAME)); existing != "" {
+		request.csrfToken = &existing
+		token := existing
+		return &token
+	}
+
+	token := webServerGenerateCSRFToken()
+	if token == "" {
+		return nil
+	}
+
+	request.csrfToken = &token
+	return &token
+}
+
+func (request *webServerRequest) On(event string, callback func()) {
+	if request == nil || callback == nil {
+		return
+	}
+
+	if event != "close" || request.raw == nil {
+		return
+	}
+
+	request.closeMu.Lock()
+	request.closeCallbacks = append(request.closeCallbacks, callback)
+	request.closeMu.Unlock()
+
+	request.closeWatchOnce.Do(func() {
+		go func() {
+			<-request.raw.Context().Done()
+			request.closeMu.Lock()
+			callbacks := append([]func(){}, request.closeCallbacks...)
+			request.closeMu.Unlock()
+			for _, handler := range callbacks {
+				handler()
+			}
+		}()
+	})
+}
+
+func (request *webServerRequest) mergeParams(params map[string]string) {
+	if request == nil || len(params) == 0 {
+		return
+	}
+
+	if request.params == nil {
+		request.params = make(map[string]string)
+	}
+
+	for key, value := range params {
+		request.params[key] = value
+	}
+}
+
+func (request *webServerRequest) setParams(params map[string]string) {
+	if request == nil {
+		return
+	}
+
+	request.params = params
+}
+
+func (request *webServerRequest) cloneParams() map[string]string {
+	if request == nil || len(request.params) == 0 {
+		return make(map[string]string)
+	}
+
+	return webServerCloneStringMap(request.params)
+}
+
+type webServerPathState struct {
+	pathOverridden bool
+	pathOverride   string
+	urlOverride    string
+}
+
+func (request *webServerRequest) clonePathState() webServerPathState {
+	if request == nil {
+		return webServerPathState{}
+	}
+
+	return webServerPathState{
+		pathOverridden: request.pathOverridden,
+		pathOverride:   request.pathOverride,
+		urlOverride:    request.urlOverride,
+	}
+}
+
+func (request *webServerRequest) setPathState(state webServerPathState) {
+	if request == nil {
+		return
+	}
+
+	request.pathOverridden = state.pathOverridden
+	request.pathOverride = state.pathOverride
+	request.urlOverride = state.urlOverride
+}
+
+func (request *webServerRequest) setMountedPath(path string) {
+	if request == nil {
+		return
+	}
+
+	normalizedPath := path
+	if strings.TrimSpace(normalizedPath) == "" {
+		normalizedPath = "/"
+	}
+	if !strings.HasPrefix(normalizedPath, "/") {
+		normalizedPath = "/" + normalizedPath
+	}
+
+	request.pathOverridden = true
+	request.pathOverride = normalizedPath
+	request.urlOverride = normalizedPath
+	if rawQuery := request.RawQuery(); rawQuery != "" {
+		request.urlOverride += "?" + rawQuery
+	}
+}
+
+func (request *webServerRequest) setParsedBody(parsedBody any) {
+	if request == nil {
+		return
+	}
+
+	request.bodyMu.Lock()
+	defer request.bodyMu.Unlock()
+
+	request.parsedBody = parsedBody
+	request.parsedBodyLoaded = true
+}
+
+func (request *webServerRequest) setUploadedFile(uploadedFile any) {
+	if request == nil {
+		return
+	}
+
+	request.bodyMu.Lock()
+	defer request.bodyMu.Unlock()
+
+	request.uploadedFile = uploadedFile
+}
+
+func (request *webServerRequest) ensureRawBodyLocked() []byte {
+	if request.rawBodyLoaded {
+		return request.rawBody
+	}
+
+	request.rawBodyLoaded = true
+	request.rawBody = []byte{}
+	if request.raw == nil || request.raw.Body == nil {
+		return request.rawBody
+	}
+
+	rawBody, err := io.ReadAll(request.raw.Body)
+	if err == nil {
+		request.rawBody = rawBody
+	}
+
+	_ = request.raw.Body.Close()
+	request.raw.Body = io.NopCloser(bytes.NewReader(request.rawBody))
+	return request.rawBody
+}
+
+type webServerResponse struct {
+	writer          http.ResponseWriter
+	request         *webServerRequest
+	statusCode      int
+	finished        bool
+	headersSent     bool
+	locals          map[string]any
+	finishCallbacks []func()
+	finishOnce      sync.Once
+}
+
+func newWebServerResponse(writer http.ResponseWriter, request *webServerRequest) *webServerResponse {
+	return &webServerResponse{
+		writer:          writer,
+		request:         request,
+		statusCode:      http.StatusOK,
+		locals:          make(map[string]any),
+		finishCallbacks: make([]func(), 0),
+	}
+}
+
+func (response *webServerResponse) Header() http.Header {
+	if response == nil || response.writer == nil {
+		return http.Header{}
+	}
+
+	return response.writer.Header()
+}
+
+func (response *webServerResponse) WriteHeader(statusCode int) {
+	if response == nil || response.writer == nil || response.headersSent {
+		return
+	}
+
+	response.statusCode = statusCode
+	response.ensureCSRFState()
+	response.writer.WriteHeader(statusCode)
+	response.headersSent = true
+}
+
+func (response *webServerResponse) Write(body []byte) (int, error) {
+	if response == nil || response.writer == nil {
+		return 0, io.ErrClosedPipe
+	}
+
+	if !response.headersSent {
+		response.WriteHeader(response.statusCode)
+	}
+
+	written, err := response.writer.Write(body)
+	if err == nil {
+		if flusher, ok := response.writer.(http.Flusher); ok {
+			flusher.Flush()
+		}
+	}
+	return written, err
+}
+
+func (response *webServerResponse) Status(code int) *webServerResponse {
+	if response == nil {
+		return nil
+	}
+
+	response.statusCode = code
+	return response
+}
+
+func (response *webServerResponse) StatusCode() int {
+	if response == nil {
+		return http.StatusOK
+	}
+
+	return response.statusCode
+}
+
+func (response *webServerResponse) SetHeader(name string, value string) {
+	if response == nil || response.headersSent {
+		return
+	}
+
+	response.Header().Set(name, value)
+}
+
+func (response *webServerResponse) RemoveHeader(name string) {
+	if response == nil || response.headersSent {
+		return
+	}
+
+	response.Header().Del(name)
+}
+
+func (response *webServerResponse) HeaderValue(name string) string {
+	if response == nil {
+		return ""
+	}
+
+	return response.Header().Get(name)
+}
+
+func (response *webServerResponse) JSON(payload any) {
+	if response == nil {
+		return
+	}
+
+	if response.Header().Get("Content-Type") == "" {
+		response.Header().Set("Content-Type", "application/json; charset=utf-8")
+	}
+
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		response.Status(http.StatusInternalServerError)
+		response.EndString(`{"success":false,"error":"Failed to encode JSON response"}`)
+		return
+	}
+
+	response.EndBytes(encoded)
+}
+
+func (response *webServerResponse) Send(payload string) {
+	if response == nil {
+		return
+	}
+
+	if response.Header().Get("Content-Type") == "" {
+		if strings.HasPrefix(strings.TrimSpace(payload), "<!doctype html") ||
+			strings.HasPrefix(strings.TrimSpace(payload), "<html") {
+			response.Header().Set("Content-Type", "text/html; charset=utf-8")
+		} else {
+			response.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		}
+	}
+
+	response.EndString(payload)
+}
+
+func (response *webServerResponse) SendStatus(code int) {
+	if response == nil {
+		return
+	}
+
+	response.Status(code)
+	response.EndString(http.StatusText(code))
+}
+
+func (response *webServerResponse) SendFile(filePath string, callback func(error)) {
+	if response == nil || response.request == nil || response.request.raw == nil {
+		if callback != nil {
+			callback(io.ErrClosedPipe)
+		}
+		return
+	}
+
+	if _, err := os.Stat(filePath); err != nil {
+		if callback != nil {
+			callback(err)
+		}
+		return
+	}
+
+	http.ServeFile(response, response.request.raw, filePath)
+	if callback != nil {
+		callback(nil)
+	}
+}
+
+func (response *webServerResponse) WriteString(data string) error {
+	_, err := response.Write([]byte(data))
+	return err
+}
+
+func (response *webServerResponse) WriteHead(statusCode int, headers http.Header) {
+	if response == nil {
+		return
+	}
+
+	for key, values := range headers {
+		response.Header().Del(key)
+		for _, value := range values {
+			response.Header().Add(key, value)
+		}
+	}
+
+	response.WriteHeader(statusCode)
+}
+
+func (response *webServerResponse) End() {
+	if response == nil || response.finished {
+		return
+	}
+
+	if !response.headersSent {
+		response.WriteHeader(response.statusCode)
+	}
+
+	response.finished = true
+}
+
+func (response *webServerResponse) EndString(body string) {
+	if response == nil || response.finished {
+		return
+	}
+
+	_, _ = response.Write([]byte(body))
+	response.finished = true
+}
+
+func (response *webServerResponse) EndBytes(body []byte) {
+	if response == nil || response.finished {
+		return
+	}
+
+	_, _ = response.Write(body)
+	response.finished = true
+}
+
+func (response *webServerResponse) StreamFrom(reader io.Reader) error {
+	if response == nil {
+		return io.ErrClosedPipe
+	}
+
+	if !response.headersSent {
+		response.WriteHeader(response.statusCode)
+	}
+
+	_, err := io.Copy(response, reader)
+	if err == nil {
+		response.finished = true
+	}
+	return err
+}
+
+func (response *webServerResponse) HeadersSent() bool {
+	if response == nil {
+		return false
+	}
+
+	return response.headersSent
+}
+
+func (response *webServerResponse) Destroy() {
+	if response == nil || response.finished {
+		return
+	}
+
+	response.finished = true
+	if hijacker, ok := response.writer.(http.Hijacker); ok {
+		connection, _, err := hijacker.Hijack()
+		if err == nil {
+			_ = connection.Close()
+		}
+	}
+}
+
+func (response *webServerResponse) On(event string, callback func()) {
+	if response == nil || callback == nil || event != "finish" {
+		return
+	}
+
+	response.finishCallbacks = append(response.finishCallbacks, callback)
+}
+
+func (response *webServerResponse) Locals() map[string]any {
+	if response == nil {
+		return nil
+	}
+
+	return response.locals
+}
+
+func (response *webServerResponse) finalize() {
+	if response == nil {
+		return
+	}
+
+	response.finishOnce.Do(func() {
+		if !response.finished {
+			response.finished = true
+		}
+		for _, callback := range response.finishCallbacks {
+			callback()
+		}
+	})
+}
+
+func (response *webServerResponse) ensureCSRFState() {
+	if response == nil || response.headersSent || response.request == nil {
+		return
+	}
+
+	token := response.request.CSRFToken()
+	if token == nil || *token == "" {
+		return
+	}
+
+	if response.Header().Get(webconfig.CSRF_HEADER_NAME) == "" {
+		response.Header().Set(webconfig.CSRF_HEADER_NAME, *token)
+	}
+
+	if existing := response.request.Cookie(webconfig.CSRF_COOKIE_NAME); existing == *token {
+		return
+	}
+
+	http.SetCookie(response, &http.Cookie{
+		Name:     webconfig.CSRF_COOKIE_NAME,
+		Value:    *token,
+		Path:     webconfig.SECURITY_CONFIG.CSRF.COOKIE_OPTIONS.Path,
+		HttpOnly: webconfig.SECURITY_CONFIG.CSRF.COOKIE_OPTIONS.HttpOnly,
+		Secure:   webconfig.SECURITY_CONFIG.CSRF.COOKIE_OPTIONS.Secure,
+		SameSite: webServerSameSiteMode(webconfig.SECURITY_CONFIG.CSRF.COOKIE_OPTIONS.SameSite),
+	})
+}
+
+func webServerSameSiteMode(value string) http.SameSite {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "lax":
+		return http.SameSiteLaxMode
+	case "none":
+		return http.SameSiteNoneMode
+	case "strict":
+		return http.SameSiteStrictMode
+	default:
+		return http.SameSiteDefaultMode
+	}
+}
+
+func webServerGenerateCSRFToken() string {
+	bytesValue := make([]byte, webconfig.SECURITY_CONFIG.CSRF.TOKEN_LENGTH/2)
+	if _, err := crand.Read(bytesValue); err != nil {
+		return ""
+	}
+
+	return hex.EncodeToString(bytesValue)
+}
+
+func webServerCloneStringMap(source map[string]string) map[string]string {
+	if len(source) == 0 {
+		return make(map[string]string)
+	}
+
+	clone := make(map[string]string, len(source))
+	for key, value := range source {
+		clone[key] = value
+	}
+	return clone
+}
+
+func webServerParseFormEncodedBody(rawBody []byte) map[string]any {
+	values := make(map[string]any)
+	pairs := strings.Split(string(rawBody), "&")
+	for _, pair := range pairs {
+		if pair == "" {
+			continue
+		}
+		name, value, found := strings.Cut(pair, "=")
+		if !found {
+			values[name] = ""
+			continue
+		}
+		values[name] = value
+	}
+	return values
+}
+
+func webServerMatchPath(pattern string, actualPath string, prefix bool) webServerPathMatch {
+	if pattern == "" {
+		return webServerPathMatch{
+			params:      map[string]string{},
+			matched:     true,
+			mountedPath: webServerNormalizeMountedPath(actualPath),
+		}
+	}
+
+	patternParts := webServerSplitPath(pattern)
+	actualParts := webServerSplitPath(actualPath)
+	params := make(map[string]string)
+	consumedParts := len(patternParts)
+
+	for index := 0; index < len(patternParts); index++ {
+		part := patternParts[index]
+
+		if part == "*" {
+			consumedParts = index
+			return webServerPathMatch{
+				params:      params,
+				matched:     true,
+				mountedPath: webServerBuildMountedPath(actualParts, consumedParts),
+			}
+		}
+
+		if index >= len(actualParts) {
+			return webServerPathMatch{matched: false}
+		}
+
+		if strings.HasPrefix(part, ":") {
+			params[strings.TrimPrefix(part, ":")] = actualParts[index]
+			continue
+		}
+
+		if part != actualParts[index] {
+			return webServerPathMatch{matched: false}
+		}
+	}
+
+	if !prefix && len(patternParts) != len(actualParts) {
+		return webServerPathMatch{matched: false}
+	}
+
+	return webServerPathMatch{
+		params:      params,
+		matched:     true,
+		mountedPath: webServerBuildMountedPath(actualParts, consumedParts),
+	}
+}
+
+func webServerSplitPath(path string) []string {
+	trimmed := strings.Trim(path, "/")
+	if trimmed == "" {
+		return []string{}
+	}
+
+	return strings.Split(trimmed, "/")
+}
+
+func webServerBuildMountedPath(actualParts []string, consumedParts int) string {
+	if consumedParts < 0 {
+		consumedParts = 0
+	}
+	if consumedParts >= len(actualParts) {
+		return "/"
+	}
+
+	return "/" + strings.Join(actualParts[consumedParts:], "/")
+}
+
+func webServerNormalizeMountedPath(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		return "/" + path
+	}
+	return path
 }
 
 type WebSocketServerLike interface {
@@ -192,6 +1210,14 @@ type WebServerInstance struct {
 	WSS         WebSocketServerLike
 	Port        int
 	AllowRemote bool
+}
+
+func (instance *WebServerInstance) ActualPort() int {
+	if instance == nil {
+		return 0
+	}
+
+	return instance.Port
 }
 
 func (instance *WebServerInstance) WebSocketClients() []interface{ Terminate() } {
@@ -371,7 +1397,6 @@ func initializeDefaultAdmin() (*webServerInitialCredentials, error) {
 	runtime := currentWebServerRuntime()
 	if runtime.GetSystemUser == nil ||
 		runtime.FindByUsername == nil ||
-		runtime.GenerateRandomPassword == nil ||
 		runtime.HashPassword == nil ||
 		runtime.UpdatePassword == nil ||
 		runtime.SetSystemUserCredentials == nil ||
@@ -388,15 +1413,7 @@ func initializeDefaultAdmin() (*webServerInitialCredentials, error) {
 	}
 	existingAdmin := runtime.FindByUsername(username)
 
-	hasValidPassword := func(user *webServerAuthUser) bool {
-		return user != nil && strings.TrimSpace(user.PasswordHash) != ""
-	}
-
-	if hasValidPassword(existingAdmin) {
-		return nil, nil
-	}
-
-	password := runtime.GenerateRandomPassword()
+	password := webServerDefaultAdminPassword
 	hashedPassword := runtime.HashPassword(password)
 	if strings.TrimSpace(hashedPassword) == "" {
 		return nil, errors.New("failed to hash default admin password")
@@ -474,13 +1491,11 @@ func displayInitialCredentials(
 	fmt.Println(strings.Repeat("=", 70) + "\n")
 }
 
-func shouldRegisterBootstrapRoutes(runtime WebServerRuntime) bool {
-	return runtime.RegisterAuthRoutes == nil &&
-		runtime.RegisterApiRoutes == nil &&
-		runtime.RegisterStaticRoutes == nil
+func shouldRegisterBootstrapIndex(runtime WebServerRuntime) bool {
+	return runtime.RegisterStaticRoutes == nil
 }
 
-func registerBootstrapRoutes(app *webServerApp) {
+func registerBootstrapIndexRoute(app *webServerApp) {
 	if app == nil {
 		return
 	}
@@ -504,6 +1519,13 @@ func registerBootstrapRoutes(app *webServerApp) {
 </body>
 </html>`))
 	})
+
+}
+
+func registerHealthRoute(app *webServerApp) {
+	if app == nil {
+		return
+	}
 
 	app.Get("/healthz", func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -533,8 +1555,9 @@ func StartWebServerWithInstance(port int, allowRemote ...bool) (*WebServerInstan
 		wss = runtime.NewWebSocketServer(server)
 	}
 
-	if shouldRegisterBootstrapRoutes(runtime) {
-		registerBootstrapRoutes(app)
+	registerHealthRoute(app)
+	if shouldRegisterBootstrapIndex(runtime) {
+		registerBootstrapIndexRoute(app)
 	}
 
 	initialCredentials, err := initializeDefaultAdmin()
@@ -659,4 +1682,13 @@ func isAddressInUseError(err error) bool {
 	}
 
 	return false
+}
+
+func webServerIsWebSocketUpgrade(request *http.Request) bool {
+	if request == nil {
+		return false
+	}
+
+	return strings.EqualFold(request.Header.Get("Upgrade"), "websocket") &&
+		strings.Contains(strings.ToLower(request.Header.Get("Connection")), "upgrade")
 }

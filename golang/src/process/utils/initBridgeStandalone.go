@@ -7,8 +7,9 @@
 package utils
 
 import (
-	"fmt"
 	"log"
+
+	database "ditto-golang/src/process/services/database"
 )
 
 // Bridge initialiser for standalone (no-Electron) mode.
@@ -20,47 +21,143 @@ import (
 //   - webuiBridge
 //
 // shellBridge is replaced by shellBridgeStandalone (child_process-based) in
-// the TS source. The Go mirror keeps that direct dependency edge here and
-// leaves the external bridge implementation to future files.
+// the TS source. The Go mirror keeps the same call order, but only executes
+// entries that have registered concrete implementations.
+
+var (
+	initBridgeStandaloneConversationServiceFactory    func(repo any) any
+	initBridgeStandaloneWorkerTaskManagerFactory      func() any
+	initBridgeStandaloneConversationBridgeInitializer func(conversationService any, workerTaskManager any)
+	initBridgeStandaloneAcpBridgeInitializer          func(workerTaskManager any)
+	initBridgeStandaloneAcpDetectorInitializer        func()
+	initBridgeStandaloneChannelBridgeInitializer      func(channelRepo any)
+	initBridgeStandaloneDatabaseBridgeInitializer     func(repo any)
+	initBridgeStandaloneModelBridgeInitializer        func()
+	initBridgeStandaloneRemoteAgentBridgeInitializer  func()
+	initBridgeStandaloneExtensionsBridgeInitializer   func(repo any, workerTaskManager any)
+	initBridgeStandaloneTaskBridgeInitializer         func(workerTaskManager any)
+)
 
 func init() {
 	initBridgeStandaloneConfigureLogger()
 }
 
-// InitBridgeStandalone mirrors src/process/utils/initBridgeStandalone.ts.
-func InitBridgeStandalone() {
-	log.Printf("[InitBridgeStandalone] Bootstrap allowlist active; skipping unresolved bridge registrations")
+// RegisterInitBridgeStandaloneConversationServiceFactory wires the standalone
+// conversation service constructor from its mirrored package.
+func RegisterInitBridgeStandaloneConversationServiceFactory(factory func(repo any) any) {
+	initBridgeStandaloneConversationServiceFactory = factory
+}
 
-	for _, bridgeName := range []string{
-		"applicationBridgeCore",
-		"shellBridgeStandalone",
-		"fileWatchBridge",
-		"fsBridge",
-		"conversationBridge",
-		"geminiConversationBridge",
-		"geminiBridge",
-		"bedrockBridge",
-		"acpConversationBridge",
-		"authBridge",
-		"modelBridge",
-		"previewHistoryBridge",
-		"documentBridge",
-		"pptPreviewBridge",
-		"officeWatchBridge",
-		"channelBridge",
-		"databaseBridge",
-		"extensionsBridge",
-		"systemSettingsBridge",
-		"cronBridge",
-		"mcpBridge",
-		"notificationBridge",
-		"taskBridge",
-		"starOfficeBridge",
-		"speechToTextBridge",
-		"acpDetector",
-	} {
-		initBridgeStandaloneLogSkip(bridgeName)
-	}
+// RegisterInitBridgeStandaloneWorkerTaskManagerFactory wires the standalone
+// worker task manager singleton getter from its mirrored package.
+func RegisterInitBridgeStandaloneWorkerTaskManagerFactory(factory func() any) {
+	initBridgeStandaloneWorkerTaskManagerFactory = factory
+}
+
+// RegisterInitBridgeStandaloneConversationBridge wires
+// process/bridge.InitConversationBridge into this bootstrap file.
+func RegisterInitBridgeStandaloneConversationBridge(initializer func(conversationService any, workerTaskManager any)) {
+	initBridgeStandaloneConversationBridgeInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneAcpConversationBridge wires
+// process/bridge.InitAcpConversationBridge into this bootstrap file.
+func RegisterInitBridgeStandaloneAcpConversationBridge(initializer func(workerTaskManager any)) {
+	initBridgeStandaloneAcpBridgeInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneAcpDetectorInitializer wires
+// process/agent/acp.AcpDetectorInstance.Initialize into this bootstrap file.
+func RegisterInitBridgeStandaloneAcpDetectorInitializer(initializer func()) {
+	initBridgeStandaloneAcpDetectorInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneDatabaseBridge wires process/bridge.InitDatabaseBridge
+// into this bootstrap file.
+func RegisterInitBridgeStandaloneDatabaseBridge(initializer func(repo any)) {
+	initBridgeStandaloneDatabaseBridgeInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneModelBridge wires process/bridge.InitModelBridge
+// into this bootstrap file.
+func RegisterInitBridgeStandaloneModelBridge(initializer func()) {
+	initBridgeStandaloneModelBridgeInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneRemoteAgentBridge wires
+// process/bridge.InitRemoteAgentBridge into this bootstrap file.
+func RegisterInitBridgeStandaloneRemoteAgentBridge(initializer func()) {
+	initBridgeStandaloneRemoteAgentBridgeInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneChannelBridge wires process/bridge.InitChannelBridge
+// into this bootstrap file.
+func RegisterInitBridgeStandaloneChannelBridge(initializer func(channelRepo any)) {
+	initBridgeStandaloneChannelBridgeInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneExtensionsBridge wires process/bridge.InitExtensionsBridge
+// into this bootstrap file.
+func RegisterInitBridgeStandaloneExtensionsBridge(initializer func(repo any, workerTaskManager any)) {
+	initBridgeStandaloneExtensionsBridgeInitializer = initializer
+}
+
+// RegisterInitBridgeStandaloneTaskBridge wires process/bridge.InitTaskBridge
+// into this bootstrap file.
+func RegisterInitBridgeStandaloneTaskBridge(initializer func(workerTaskManager any)) {
+	initBridgeStandaloneTaskBridgeInitializer = initializer
+}
+
+// InitBridgeStandalone mirrors src/process/utils/initBridgeStandalone.ts.
+// The Go bootstrap currently executes only the providers needed by the
+// standalone core chain and logs the remaining mirrored calls as skipped.
+func InitBridgeStandalone() {
+	repo, _ := initBridgeStandaloneNewSqliteConversationRepository()
+	conversationService, _ := initBridgeStandaloneNewConversationService(repo)
+	channelRepo, _ := initBridgeStandaloneNewSqliteChannelRepository()
+	workerTaskManager, _ := initBridgeStandaloneWorkerTaskManager()
+
+	initBridgeStandaloneRun("applicationBridgeCore", initBridgeStandaloneInitApplicationBridgeCore)
+	initBridgeStandaloneRun("shellBridgeStandalone", initBridgeStandaloneInitShellBridgeStandalone)
+	initBridgeStandaloneRun("fileWatchBridge", initBridgeStandaloneInitFileWatchBridge)
+	initBridgeStandaloneRun("fsBridge", initBridgeStandaloneInitFsBridge)
+	initBridgeStandaloneRun("conversationBridge", func() bool {
+		return initBridgeStandaloneInitConversationBridge(conversationService, workerTaskManager)
+	})
+	initBridgeStandaloneRun("geminiConversationBridge", func() bool {
+		return initBridgeStandaloneInitGeminiConversationBridge(workerTaskManager)
+	})
+	initBridgeStandaloneRun("geminiBridge", initBridgeStandaloneInitGeminiBridge)
+	initBridgeStandaloneRun("bedrockBridge", initBridgeStandaloneInitBedrockBridge)
+	initBridgeStandaloneRun("acpConversationBridge", func() bool {
+		return initBridgeStandaloneInitAcpConversationBridge(workerTaskManager)
+	})
+	initBridgeStandaloneRun("authBridge", initBridgeStandaloneInitAuthBridge)
+	initBridgeStandaloneRun("modelBridge", initBridgeStandaloneInitModelBridge)
+	initBridgeStandaloneRun("previewHistoryBridge", initBridgeStandaloneInitPreviewHistoryBridge)
+	initBridgeStandaloneRun("documentBridge", initBridgeStandaloneInitDocumentBridge)
+	initBridgeStandaloneRun("pptPreviewBridge", initBridgeStandaloneInitPptPreviewBridge)
+	initBridgeStandaloneRun("officeWatchBridge", initBridgeStandaloneInitOfficeWatchBridge)
+	initBridgeStandaloneRun("channelBridge", func() bool {
+		return initBridgeStandaloneInitChannelBridge(channelRepo)
+	})
+	initBridgeStandaloneRun("databaseBridge", func() bool {
+		return initBridgeStandaloneInitDatabaseBridge(repo)
+	})
+	initBridgeStandaloneRun("remoteAgentBridge", initBridgeStandaloneInitRemoteAgentBridge)
+	initBridgeStandaloneRun("extensionsBridge", func() bool {
+		return initBridgeStandaloneInitExtensionsBridge(repo, workerTaskManager)
+	})
+	initBridgeStandaloneRun("systemSettingsBridge", initBridgeStandaloneInitSystemSettingsBridge)
+	initBridgeStandaloneRun("cronBridge", initBridgeStandaloneInitCronBridge)
+	initBridgeStandaloneRun("mcpBridge", initBridgeStandaloneInitMcpBridge)
+	initBridgeStandaloneRun("notificationBridge", initBridgeStandaloneInitNotificationBridge)
+	initBridgeStandaloneRun("taskBridge", func() bool {
+		return initBridgeStandaloneInitTaskBridge(workerTaskManager)
+	})
+	initBridgeStandaloneRun("starOfficeBridge", initBridgeStandaloneInitStarOfficeBridge)
+	initBridgeStandaloneRun("speechToTextBridge", initBridgeStandaloneInitSpeechToTextBridge)
+	initBridgeStandaloneRun("acpDetector", initBridgeStandaloneInitializeAcpDetector)
 }
 
 func initBridgeStandaloneConfigureLogger() {
@@ -73,194 +170,192 @@ func initBridgeStandaloneLogSkip(name string) {
 	log.Printf("[InitBridgeStandalone] Skip %s during standalone bootstrap", name)
 }
 
-func initBridgeStandaloneNewSqliteConversationRepository() any {
-	panic(initBridgeStandaloneTodo(
-		"wire process/services/database.NewSqliteConversationRepository() from golang/src/process/services/database/SqliteConversationRepository.go",
-	))
+func initBridgeStandaloneRun(name string, run func() bool) {
+	if run != nil && run() {
+		return
+	}
+
+	initBridgeStandaloneLogSkip(name)
 }
 
-func initBridgeStandaloneNewConversationService(repo any) any {
-	_ = repo
-	panic(initBridgeStandaloneTodo(
-		"wire process/services.NewConversationServiceImpl(repo) from golang/src/process/services/ConversationServiceImpl.go",
-	))
+func initBridgeStandaloneNewSqliteConversationRepository() (any, bool) {
+	return database.NewSqliteConversationRepository(), true
 }
 
-func initBridgeStandaloneNewSqliteChannelRepository() any {
-	panic(initBridgeStandaloneTodo(
-		"wire process/services/database.NewSqliteChannelRepository() from golang/src/process/services/database/SqliteChannelRepository.go",
-	))
+func initBridgeStandaloneNewConversationService(repo any) (any, bool) {
+	if repo == nil || initBridgeStandaloneConversationServiceFactory == nil {
+		return nil, false
+	}
+
+	return initBridgeStandaloneConversationServiceFactory(repo), true
 }
 
-func initBridgeStandaloneWorkerTaskManager() any {
-	panic(initBridgeStandaloneTodo(
-		"wire process/task/workerTaskManagerSingleton workerTaskManager from golang/src/process/task/workerTaskManagerSingleton.go",
-	))
+func initBridgeStandaloneNewSqliteChannelRepository() (any, bool) {
+	return &database.SqliteChannelRepository{}, true
 }
 
-func initBridgeStandaloneInitApplicationBridgeCore() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitApplicationBridgeCore() from golang/src/process/bridge/applicationBridgeCore.go",
-	))
+func initBridgeStandaloneWorkerTaskManager() (any, bool) {
+	if initBridgeStandaloneWorkerTaskManagerFactory == nil {
+		return nil, false
+	}
+
+	return initBridgeStandaloneWorkerTaskManagerFactory(), true
 }
 
-func initBridgeStandaloneInitShellBridgeStandalone() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitShellBridgeStandalone() from golang/src/process/bridge/shellBridgeStandalone.go",
-	))
+func initBridgeStandaloneInitApplicationBridgeCore() bool {
+	return false
 }
 
-func initBridgeStandaloneInitFileWatchBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitFileWatchBridge() from golang/src/process/bridge/fileWatchBridge.go",
-	))
+func initBridgeStandaloneInitShellBridgeStandalone() bool {
+	return false
 }
 
-func initBridgeStandaloneInitFsBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitFsBridge() from golang/src/process/bridge/fsBridge.go",
-	))
+func initBridgeStandaloneInitFileWatchBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitConversationBridge(conversationService any, workerTaskManager any) {
-	_, _ = conversationService, workerTaskManager
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitConversationBridge(conversationService, workerTaskManager) from golang/src/process/bridge/conversationBridge.go",
-	))
+func initBridgeStandaloneInitFsBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitGeminiConversationBridge(workerTaskManager any) {
+func initBridgeStandaloneInitConversationBridge(conversationService any, workerTaskManager any) bool {
+	if conversationService == nil ||
+		workerTaskManager == nil ||
+		initBridgeStandaloneConversationBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneConversationBridgeInitializer(conversationService, workerTaskManager)
+	return true
+}
+
+func initBridgeStandaloneInitGeminiConversationBridge(workerTaskManager any) bool {
 	_ = workerTaskManager
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitGeminiConversationBridge(workerTaskManager) from golang/src/process/bridge/geminiConversationBridge.go",
-	))
+	return false
 }
 
-func initBridgeStandaloneInitGeminiBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitGeminiBridge() from golang/src/process/bridge/geminiBridge.go",
-	))
+func initBridgeStandaloneInitGeminiBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitBedrockBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitBedrockBridge() from golang/src/process/bridge/bedrockBridge.go",
-	))
+func initBridgeStandaloneInitBedrockBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitAcpConversationBridge(workerTaskManager any) {
-	_ = workerTaskManager
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitAcpConversationBridge(workerTaskManager) from golang/src/process/bridge/acpConversationBridge.go",
-	))
+func initBridgeStandaloneInitAcpConversationBridge(workerTaskManager any) bool {
+	if workerTaskManager == nil || initBridgeStandaloneAcpBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneAcpBridgeInitializer(workerTaskManager)
+	return true
 }
 
-func initBridgeStandaloneInitAuthBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitAuthBridge() from golang/src/process/bridge/authBridge.go",
-	))
+func initBridgeStandaloneInitAuthBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitModelBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitModelBridge() from golang/src/process/bridge/modelBridge.go",
-	))
+func initBridgeStandaloneInitModelBridge() bool {
+	if initBridgeStandaloneModelBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneModelBridgeInitializer()
+	return true
 }
 
-func initBridgeStandaloneInitPreviewHistoryBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitPreviewHistoryBridge() from golang/src/process/bridge/previewHistoryBridge.go",
-	))
+func initBridgeStandaloneInitPreviewHistoryBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitDocumentBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitDocumentBridge() from golang/src/process/bridge/documentBridge.go",
-	))
+func initBridgeStandaloneInitDocumentBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitPptPreviewBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitPptPreviewBridge() from golang/src/process/bridge/pptPreviewBridge.go",
-	))
+func initBridgeStandaloneInitPptPreviewBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitOfficeWatchBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitOfficeWatchBridge() from golang/src/process/bridge/officeWatchBridge.go",
-	))
+func initBridgeStandaloneInitOfficeWatchBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitChannelBridge(channelRepo any) {
-	_ = channelRepo
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitChannelBridge(channelRepo) from golang/src/process/bridge/channelBridge.go",
-	))
+func initBridgeStandaloneInitChannelBridge(channelRepo any) bool {
+	if channelRepo == nil || initBridgeStandaloneChannelBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneChannelBridgeInitializer(channelRepo)
+	return true
 }
 
-func initBridgeStandaloneInitDatabaseBridge(repo any) {
-	_ = repo
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitDatabaseBridge(repo) from golang/src/process/bridge/databaseBridge.go",
-	))
+func initBridgeStandaloneInitDatabaseBridge(repo any) bool {
+	if repo == nil || initBridgeStandaloneDatabaseBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneDatabaseBridgeInitializer(repo)
+	return true
 }
 
-func initBridgeStandaloneInitExtensionsBridge(repo any, workerTaskManager any) {
-	_, _ = repo, workerTaskManager
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitExtensionsBridge(repo, workerTaskManager) from golang/src/process/bridge/extensionsBridge.go",
-	))
+func initBridgeStandaloneInitRemoteAgentBridge() bool {
+	if initBridgeStandaloneRemoteAgentBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneRemoteAgentBridgeInitializer()
+	return true
 }
 
-func initBridgeStandaloneInitSystemSettingsBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitSystemSettingsBridge() from golang/src/process/bridge/systemSettingsBridge.go",
-	))
+func initBridgeStandaloneInitExtensionsBridge(repo any, workerTaskManager any) bool {
+	if repo == nil ||
+		workerTaskManager == nil ||
+		initBridgeStandaloneExtensionsBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneExtensionsBridgeInitializer(repo, workerTaskManager)
+	return true
 }
 
-func initBridgeStandaloneInitCronBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitCronBridge() from golang/src/process/bridge/cronBridge.go",
-	))
+func initBridgeStandaloneInitSystemSettingsBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitMcpBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitMcpBridge() from golang/src/process/bridge/mcpBridge.go",
-	))
+func initBridgeStandaloneInitCronBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitNotificationBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitNotificationBridge() from golang/src/process/bridge/notificationBridge.go",
-	))
+func initBridgeStandaloneInitMcpBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitTaskBridge(workerTaskManager any) {
-	_ = workerTaskManager
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitTaskBridge(workerTaskManager) from golang/src/process/bridge/taskBridge.go",
-	))
+func initBridgeStandaloneInitNotificationBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitStarOfficeBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitStarOfficeBridge() from golang/src/process/bridge/starOfficeBridge.go",
-	))
+func initBridgeStandaloneInitTaskBridge(workerTaskManager any) bool {
+	if workerTaskManager == nil || initBridgeStandaloneTaskBridgeInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneTaskBridgeInitializer(workerTaskManager)
+	return true
 }
 
-func initBridgeStandaloneInitSpeechToTextBridge() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/bridge.InitSpeechToTextBridge() from golang/src/process/bridge/speechToTextBridge.go",
-	))
+func initBridgeStandaloneInitStarOfficeBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneInitializeAcpDetector() {
-	panic(initBridgeStandaloneTodo(
-		"wire process/agent/acp.AcpDetectorInstance.Initialize() from golang/src/process/agent/acp/AcpDetector.go",
-	))
+func initBridgeStandaloneInitSpeechToTextBridge() bool {
+	return false
 }
 
-func initBridgeStandaloneTodo(format string, args ...any) error {
-	return fmt.Errorf("TODO(refactor-go): "+format, args...)
+func initBridgeStandaloneInitializeAcpDetector() bool {
+	if initBridgeStandaloneAcpDetectorInitializer == nil {
+		return false
+	}
+
+	initBridgeStandaloneAcpDetectorInitializer()
+	return true
 }

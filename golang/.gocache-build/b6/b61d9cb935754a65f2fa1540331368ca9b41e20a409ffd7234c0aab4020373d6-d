@@ -1,0 +1,10 @@
+./acpTypes.go
+./conversion.go
+./database.go
+./electron.go
+./fileSnapshot.go
+./pptx2json.go
+./preview.go
+./speech.go
+./teamTypes.go
+./turndown-plugin-gfm.go

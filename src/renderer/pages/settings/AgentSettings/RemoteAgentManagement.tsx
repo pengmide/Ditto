@@ -34,6 +34,27 @@ const PAIRING_TIMEOUT = 5 * 60 * 1000;
 
 type PairingState = 'idle' | 'handshaking' | 'pending' | 'timeout';
 
+const isRemoteAgentConfig = (value: unknown): value is RemoteAgentConfig => {
+  if (!value || typeof value !== 'object') return false;
+
+  const record = value as Record<string, unknown>;
+  return typeof record.id === 'string' && typeof record.name === 'string';
+};
+
+const ensureRemoteAgentConfigArray = (value: unknown): RemoteAgentConfig[] => {
+  const candidate = Array.isArray(value)
+    ? value
+    : typeof value === 'object' && value !== null && 'data' in value
+      ? value.data
+      : null;
+
+  if (!Array.isArray(candidate)) {
+    return [];
+  }
+
+  return candidate.filter(isRemoteAgentConfig);
+};
+
 const RemoteAgentFormModal: React.FC<{
   visible: boolean;
   editAgent?: RemoteAgentConfig;
@@ -370,6 +391,7 @@ const RemoteAgentFormModal: React.FC<{
 const RemoteAgentManagement: React.FC = () => {
   const { t } = useTranslation();
   const { data: agents, mutate } = useSWR('remote-agents.list', () => ipcBridge.remoteAgent.list.invoke());
+  const agentList = ensureRemoteAgentConfigArray(agents);
   const [modalVisible, setModalVisible] = useState(false);
   const [editAgent, setEditAgent] = useState<RemoteAgentConfig>();
 
@@ -434,7 +456,7 @@ const RemoteAgentManagement: React.FC = () => {
         </Button>
       </div>
 
-      {!agents || agents.length === 0 ? (
+      {agentList.length === 0 ? (
         <div className='flex flex-col items-center gap-12px py-48px'>
           <Typography.Text type='secondary' className='text-14px'>
             {t('settings.remoteAgent.emptyTitle')}
@@ -452,7 +474,7 @@ const RemoteAgentManagement: React.FC = () => {
         </div>
       ) : (
         <div className='flex flex-col gap-8px'>
-          {agents.map((agent) => (
+          {agentList.map((agent) => (
             <div
               key={agent.id}
               className='flex items-center justify-between px-16px py-12px rd-8px bg-aou-1 hover:bg-aou-2'

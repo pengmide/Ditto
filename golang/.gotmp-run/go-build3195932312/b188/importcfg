@@ -1,0 +1,6 @@
+# import config
+packagefile ditto-golang/src/process/services/database=/Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-run/go-build3195932312/b130/_pkg_.a
+packagefile errors=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/8e/8e2d1c89a074fae6723fb564ea21bad9f0993106051330518fa42ce37848618f-d
+packagefile strings=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/41/4181826b4ba703e3e70ad0ac36fb7524072c24940fd6a9627720e964667dd46f-d
+packagefile sync=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/0d/0d22601a0aa1fc0769beff5be9c51aaa0579615d9d5258c661dba4756970f62d-d
+packagefile time=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/df/dffc7961d92997955b14415758152848dca370e64eee6e5b502273faf66a4d54-d

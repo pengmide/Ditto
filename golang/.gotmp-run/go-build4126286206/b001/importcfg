@@ -1,0 +1,20 @@
+# import config
+packagefile ditto-golang/src/common/adapter=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/b3/b3758cb616bdfa18ea73478996eeaea46c9a3745f56434119ac05761c4b2e765-d
+packagefile ditto-golang/src/common/platform=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/c5/c58e53d8dbabf9c8e7a3e82f4d5a691ed8db435e9eede391471e34910d23ce2c-d
+packagefile ditto-golang/src/process/bridge=/Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-run/go-build4126286206/b116/_pkg_.a
+packagefile ditto-golang/src/process/channels/core=/Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-run/go-build4126286206/b254/_pkg_.a
+packagefile ditto-golang/src/process/extensions=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/7f/7f91078def5ec9583bb0fa50dc71c2f6a478f2c4b68a8b59aad8f45745eecc5b-d
+packagefile ditto-golang/src/process/services=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/2a/2a29fa2574d6dce1d08f05ac98ce6e10edf3ea35587d9aa46870efe0aacfd5ce-d
+packagefile ditto-golang/src/process/services/database=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/d1/d14faeb885ec16834e32eb794c6e4d2ced7bdc29c49e3e880862a844005ac463-d
+packagefile ditto-golang/src/process/services/database/drivers=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/1e/1ebcbbdc37da0f3c325e18aea5e31cdc789613a8fb03074635e9b679e178e65e-d
+packagefile ditto-golang/src/process/utils=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/08/083b0264335f249662180c17bba0bd435eb6f8bf89d800dad2352faa83f20752-d
+packagefile ditto-golang/src/process/webserver=/Users/pengmd/c/Ditto/refactor-go/golang/.gotmp-run/go-build4126286206/b268/_pkg_.a
+packagefile fmt=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/7d/7d74fbbfe6eadca42dba3961764792024e96f2590e6637c1a733bd87c9afb24e-d
+packagefile log=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/16/163d1004cb0afa674ed7e31610038e6b5e8e3b45e87496e64ace8dc1c08ebfca-d
+packagefile os=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/f3/f3e24a45e1b1e50c04a5878bcd9145fa5ee25173f4dfc9fe50b8e8d3f55cb92e-d
+packagefile os/signal=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/2f/2f38a3f7fe1706f15ac9a1df730d8d94b2a51160579bf28ddadf19166f5b4658-d
+packagefile strconv=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/a4/a4067c458c1ef739634837d191b50072d3bfdd4dd142780e6168e5a442e317b0-d
+packagefile sync=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/0d/0d22601a0aa1fc0769beff5be9c51aaa0579615d9d5258c661dba4756970f62d-d
+packagefile syscall=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/b1/b1af29483953fc4f43d445c932fe9b4b3e019b6e1d15ee176c2d0be99db5cde3-d
+packagefile time=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/df/dffc7961d92997955b14415758152848dca370e64eee6e5b502273faf66a4d54-d
+packagefile runtime=/Users/pengmd/c/Ditto/refactor-go/golang/.gocache-run/60/60cba26c490e10287b4336f8eb20e2dd38655b1aee0e3ea5068364ffb21bbae9-d

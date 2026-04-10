@@ -43,12 +43,6 @@ type AnthropicClientConfig struct {
 	Timeout int
 }
 
-// RotatingApiClientOptions mirrors src/common/api/RotatingApiClient.ts.
-type RotatingApiClientOptions struct {
-	MaxRetries int
-	RetryDelay int
-}
-
 // RequestAbortSignal mirrors the `AbortSignal.aborted` check used by TS.
 type RequestAbortSignal interface {
 	Aborted() bool
@@ -145,15 +139,15 @@ type anthropicRotatingClientRuntime interface {
 }
 
 var (
-	anthropicRotatingClientRuntimeMu sync.RWMutex
-	anthropicRotatingClientRuntime   anthropicRotatingClientRuntime
+	anthropicRotatingClientRuntimeMu    sync.RWMutex
+	anthropicRotatingClientRuntimeValue anthropicRotatingClientRuntime
 )
 
 // RegisterAnthropicRotatingClientRuntime wires the missing rotating-client,
 // converter, key-manager, and SDK dependencies required by this file.
 func RegisterAnthropicRotatingClientRuntime(runtime anthropicRotatingClientRuntime) {
 	anthropicRotatingClientRuntimeMu.Lock()
-	anthropicRotatingClientRuntime = runtime
+	anthropicRotatingClientRuntimeValue = runtime
 	anthropicRotatingClientRuntimeMu.Unlock()
 }
 
@@ -161,7 +155,7 @@ func currentAnthropicRotatingClientRuntime() anthropicRotatingClientRuntime {
 	anthropicRotatingClientRuntimeMu.RLock()
 	defer anthropicRotatingClientRuntimeMu.RUnlock()
 
-	return anthropicRotatingClientRuntime
+	return anthropicRotatingClientRuntimeValue
 }
 
 // AnthropicRotatingClient mirrors src/common/api/AnthropicRotatingClient.ts.

@@ -30,6 +30,7 @@ type serverWebServerInstance interface {
 	WebSocketClients() []interface{ Terminate() }
 	CloseWebSocket()
 	CloseHTTP(done func())
+	ActualPort() int
 }
 
 type serverRuntime interface {
@@ -174,10 +175,14 @@ func runMain(runtime serverRuntime) error {
 	}
 
 	serverInstance = instance
+	actualPort := port
+	if instance != nil && instance.ActualPort() > 0 {
+		actualPort = instance.ActualPort()
+	}
 	log.Printf(
 		"[server] WebUI running on http://%s:%d",
 		serverHostLabel(allowRemote),
-		port,
+		actualPort,
 	)
 
 	return nil

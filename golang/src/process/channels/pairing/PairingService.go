@@ -19,6 +19,7 @@ import (
 
 	adapter "ditto-golang/src/common/adapter"
 	channels "ditto-golang/src/process/channels"
+	database "ditto-golang/src/process/services/database"
 )
 
 const (
@@ -595,7 +596,12 @@ func pairingServiceSafeGetDatabase() (_ any, err error) {
 }
 
 func pairingServiceGetDatabase() any {
-	panic(pairingServiceTodo("wire process/services/database.GetDatabase()"))
+	currentDatabase, err := database.GetDatabase()
+	if err != nil {
+		panic(err)
+	}
+
+	return currentDatabase
 }
 
 func pairingServiceDecodeResultData[T any](result any) (T, bool, error) {

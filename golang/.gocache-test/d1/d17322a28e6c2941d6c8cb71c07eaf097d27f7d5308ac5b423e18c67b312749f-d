@@ -1,0 +1,3 @@
+./PlatformAdapter.go
+./buildRolePrompt.go
+./xmlFallbackAdapter.go

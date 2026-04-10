@@ -1,0 +1,6 @@
+./browser.go
+./constant.go
+./ipcBridge.go
+./main.go
+./registry.go
+./standalone.go

@@ -21,6 +21,12 @@ import (
 
 var _ = adapter.Database
 
+func init() {
+	processUtils.RegisterInitBridgeStandaloneDatabaseBridge(func(repo any) {
+		InitDatabaseBridge(repo)
+	})
+}
+
 // InitDatabaseBridge mirrors src/process/bridge/databaseBridge.ts.
 //
 // TODO(refactor-go): Replace repo any with the canonical Go mirror of
@@ -51,6 +57,7 @@ func InitDatabaseBridge(repo any) {
 			request.ConversationID,
 			page,
 			pageSize,
+			nil,
 		)
 		if err != nil {
 			log.Printf("[DatabaseBridge] Error getting conversation messages: %v", err)
@@ -75,22 +82,23 @@ func InitDatabaseBridge(repo any) {
 
 		page := databaseBridgeIntOrDefault(request.Page, 0)
 		pageSize := databaseBridgeIntOrDefault(request.PageSize, 10000)
+		offset := page * pageSize
 
 		result, err := databaseBridgeCallMethod(
 			repo,
 			"GetUserConversations",
 			nil,
-			page*pageSize,
-			pageSize,
+			databaseBridgeIntPointer(offset),
+			databaseBridgeIntPointer(pageSize),
 		)
 		if err != nil {
-			// TODO(refactor-go): Remove this fallback once the canonical
-			// repository mirror exposes the same userID/offset/pageSize signature
-			// as src/process/bridge/databaseBridge.ts.
+			// Some standalone call sites still wire the database instance
+			// directly, which exposes userID/page/pageSize instead.
 			result, err = databaseBridgeCallMethod(
 				repo,
 				"GetUserConversations",
-				page*pageSize,
+				nil,
+				page,
 				pageSize,
 			)
 			if err != nil {
@@ -489,6 +497,10 @@ func databaseBridgeIntOrDefault(value *int, fallback int) int {
 	}
 
 	return *value
+}
+
+func databaseBridgeIntPointer(value int) *int {
+	return &value
 }
 
 func databaseBridgeValueExists(value any) bool {

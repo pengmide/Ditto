@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"time"
 )
 
@@ -443,6 +444,11 @@ func optionalConversationSourceField(object map[string]any, key string) (*Conver
 	case ConversationSource:
 		return ptr(typed), nil
 	default:
+		reflected := reflect.ValueOf(value)
+		if reflected.IsValid() && reflected.Kind() == reflect.String {
+			return ptr(ConversationSource(reflected.String())), nil
+		}
+
 		return nil, fmt.Errorf("conversation.%s must be a ConversationSource", key)
 	}
 }

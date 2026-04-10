@@ -16,6 +16,8 @@ import (
 
 	"ditto-golang/src/common/adapter"
 	bridgeservices "ditto-golang/src/process/bridge/services"
+	processextensions "ditto-golang/src/process/extensions"
+	processutils "ditto-golang/src/process/utils"
 )
 
 var _ = adapter.Extensions
@@ -75,6 +77,18 @@ var (
 	extensionsBridgeActivitySnapshotCachedAt int64
 	extensionsBridgeActivitySnapshotInFlight *extensionsBridgeActivitySnapshotFlight
 )
+
+func init() {
+	RegisterExtensionsBridgeRuntime(ExtensionsBridgeRuntime{
+		GetRegistry: func() any {
+			return processextensions.GetInstance()
+		},
+	})
+
+	processutils.RegisterInitBridgeStandaloneExtensionsBridge(func(repo any, workerTaskManager any) {
+		InitExtensionsBridge(repo, workerTaskManager)
+	})
+}
 
 // RegisterExtensionsBridgeRuntime wires the runtime dependencies used by this file.
 func RegisterExtensionsBridgeRuntime(runtime ExtensionsBridgeRuntime) {

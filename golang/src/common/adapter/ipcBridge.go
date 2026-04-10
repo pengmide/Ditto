@@ -1140,6 +1140,8 @@ type iTaskCountResponse struct {
 	Count   int  `json:"count"`
 }
 
+type TaskCountResponse = iTaskCountResponse
+
 type iWebUIStartRequest struct {
 	Port        *int  `json:"port,omitempty"`
 	AllowRemote *bool `json:"allowRemote,omitempty"`

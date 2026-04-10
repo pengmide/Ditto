@@ -14,6 +14,7 @@ import (
 
 	commonconfig "ditto-golang/src/common/config"
 	database "ditto-golang/src/process/services/database"
+	processutils "ditto-golang/src/process/utils"
 )
 
 /**
@@ -38,6 +39,13 @@ var (
 
 func init() {
 	WorkerTaskManagerSingleton, WorkerTaskManagerSingletonInitError = newWorkerTaskManagerSingleton()
+	processutils.RegisterInitBridgeStandaloneWorkerTaskManagerFactory(func() any {
+		if WorkerTaskManagerSingletonInitError != nil {
+			return nil
+		}
+
+		return WorkerTaskManagerSingleton
+	})
 }
 
 func newWorkerTaskManagerSingleton() (*WorkerTaskManager, error) {

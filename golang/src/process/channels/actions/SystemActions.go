@@ -22,7 +22,6 @@ import (
 	acp "ditto-golang/src/process/agent/acp"
 	channels "ditto-golang/src/process/channels"
 	agent "ditto-golang/src/process/channels/agent"
-	core "ditto-golang/src/process/channels/core"
 	dingtalk "ditto-golang/src/process/channels/plugins/dingtalk"
 	lark "ditto-golang/src/process/channels/plugins/lark"
 	telegram "ditto-golang/src/process/channels/plugins/telegram"
@@ -63,6 +62,14 @@ const (
 	SystemActionNameAgentShow     = "agent.show"
 	SystemActionNameAgentSelect   = "agent.select"
 )
+
+var systemActionsGetChannelManager func() any
+
+// RegisterSystemActionsChannelManagerGetter wires the channel manager accessor
+// without importing the core package directly and reintroducing an import cycle.
+func RegisterSystemActionsChannelManagerGetter(getter func() any) {
+	systemActionsGetChannelManager = getter
+}
 
 // SystemActions mirrors the TS export name only.
 //
@@ -213,9 +220,17 @@ func GetChannelDefaultModel(platform channels.PluginType) commonconfig.TProvider
 	}
 }
 
+func systemActionsChannelManager() any {
+	if systemActionsGetChannelManager == nil {
+		return nil
+	}
+
+	return systemActionsGetChannelManager()
+}
+
 // HandleSessionNew handles session.new.
 func HandleSessionNew(context any, _ map[string]string) map[string]any {
-	manager := core.GetChannelManager()
+	manager := systemActionsChannelManager()
 	sessionManager, _ := systemActionsCallMethod(manager, "GetSessionManager")
 	if systemActionsIsNil(sessionManager) {
 		return systemActionsCreateErrorResult("Session manager not available")
@@ -234,7 +249,7 @@ func HandleSessionNew(context any, _ map[string]string) map[string]any {
 
 		conversationID := systemActionsLookupString(existingSession, "conversationId", "ConversationID")
 		if conversationID != "" {
-			if _, err := systemActionsCallMethod(task.WorkerTaskManager, "Kill", conversationID); err != nil {
+			if _, err := systemActionsCallMethod(task.WorkerTaskManagerSingleton, "Kill", conversationID); err != nil {
 				log.Printf("[SystemActions] Failed to kill old conversation: %v", err)
 			}
 		}
@@ -320,7 +335,7 @@ func HandleSessionNew(context any, _ map[string]string) map[string]any {
 
 // HandleSessionStatus handles session.status.
 func HandleSessionStatus(context any, _ map[string]string) map[string]any {
-	manager := core.GetChannelManager()
+	manager := systemActionsChannelManager()
 	sessionManager, _ := systemActionsCallMethod(manager, "GetSessionManager")
 	if systemActionsIsNil(sessionManager) {
 		return systemActionsCreateErrorResult("Session manager not available")
@@ -338,7 +353,7 @@ func HandleSessionStatus(context any, _ map[string]string) map[string]any {
 	if platform == channels.PluginTypeLark {
 		return systemActionsCreateSuccessResult(systemActionsBuildMessage(
 			"",
-			lark.CreateSessionStatusCard(systemActionsSessionStatusPayload(session)),
+			lark.CreateSessionStatusCard(systemActionsLarkSessionStatusPayload(session)),
 			nil,
 		))
 	}
@@ -346,7 +361,7 @@ func HandleSessionStatus(context any, _ map[string]string) map[string]any {
 	if platform == channels.PluginTypeDingTalk {
 		return systemActionsCreateSuccessResult(systemActionsBuildMessage(
 			"",
-			dingtalk.CreateSessionStatusCard(systemActionsSessionStatusPayload(session)),
+			dingtalk.CreateSessionStatusCard(systemActionsDingTalkSessionStatusPayload(session)),
 			nil,
 		))
 	}
@@ -534,7 +549,7 @@ func HandleSettingsShow(context any, _ map[string]string) map[string]any {
 
 // HandleAgentShow handles agent.show.
 func HandleAgentShow(context any, _ map[string]string) map[string]any {
-	manager := core.GetChannelManager()
+	manager := systemActionsChannelManager()
 	sessionManager, _ := systemActionsCallMethod(manager, "GetSessionManager")
 	if systemActionsIsNil(sessionManager) {
 		return systemActionsCreateErrorResult("Session manager not available")
@@ -560,7 +575,7 @@ func HandleAgentShow(context any, _ map[string]string) map[string]any {
 	if platform == channels.PluginTypeLark {
 		return systemActionsCreateSuccessResult(systemActionsBuildMessage(
 			"",
-			lark.CreateAgentSelectionCard(availableAgents, currentAgent),
+			lark.CreateAgentSelectionCard(systemActionsLarkAgentDisplayInfo(availableAgents), currentAgent),
 			nil,
 		))
 	}
@@ -568,7 +583,10 @@ func HandleAgentShow(context any, _ map[string]string) map[string]any {
 	if platform == channels.PluginTypeDingTalk {
 		return systemActionsCreateSuccessResult(systemActionsBuildMessage(
 			"",
-			dingtalk.CreateAgentSelectionCard(availableAgents, currentAgent),
+			dingtalk.CreateAgentSelectionCard(
+				systemActionsDingTalkAgentDisplayInfo(availableAgents),
+				systemActionsStringPtr(string(currentAgent)),
+			),
 			nil,
 		))
 	}
@@ -581,14 +599,14 @@ func HandleAgentShow(context any, _ map[string]string) map[string]any {
 			"",
 			fmt.Sprintf("Current: <b>%s</b>", getAgentDisplayName(currentAgent)),
 		),
-		telegram.CreateAgentSelectionKeyboard(availableAgents, currentAgent),
+		telegram.CreateAgentSelectionKeyboard(availableAgents, systemActionsChannelAgentTypePointer(currentAgent)),
 		systemActionsHTMLParseMode(),
 	))
 }
 
 // HandleAgentSelect handles agent.select.
 func HandleAgentSelect(context any, params map[string]string) map[string]any {
-	manager := core.GetChannelManager()
+	manager := systemActionsChannelManager()
 	sessionManager, _ := systemActionsCallMethod(manager, "GetSessionManager")
 	if systemActionsIsNil(sessionManager) {
 		return systemActionsCreateErrorResult("Session manager not available")
@@ -631,7 +649,7 @@ func HandleAgentSelect(context any, params map[string]string) map[string]any {
 
 		conversationID := systemActionsLookupString(existingSession, "conversationId", "ConversationID")
 		if conversationID != "" {
-			if _, err := systemActionsCallMethod(task.WorkerTaskManager, "Kill", conversationID); err != nil {
+			if _, err := systemActionsCallMethod(task.WorkerTaskManagerSingleton, "Kill", conversationID); err != nil {
 				log.Printf("[SystemActions] Failed to kill old conversation: %v", err)
 			}
 		}
@@ -866,6 +884,73 @@ func systemActionsSessionStatusPayload(session any) any {
 		CreatedAt:    systemActionsLookupInt64(session, "createdAt", "CreatedAt"),
 		LastActivity: systemActionsLookupInt64(session, "lastActivity", "LastActivity"),
 	}
+}
+
+func systemActionsLarkSessionStatusPayload(session any) *lark.SessionInfo {
+	payload := systemActionsSessionStatusPayload(session)
+	if payload == nil {
+		return nil
+	}
+
+	typed := payload.(systemActionsSessionStatusData)
+	return &lark.SessionInfo{
+		ID:           typed.ID,
+		AgentType:    typed.AgentType,
+		CreatedAt:    typed.CreatedAt,
+		LastActivity: typed.LastActivity,
+	}
+}
+
+func systemActionsDingTalkSessionStatusPayload(session any) *dingtalk.SessionInfo {
+	payload := systemActionsSessionStatusPayload(session)
+	if payload == nil {
+		return nil
+	}
+
+	typed := payload.(systemActionsSessionStatusData)
+	return &dingtalk.SessionInfo{
+		Id:           typed.ID,
+		AgentType:    string(typed.AgentType),
+		CreatedAt:    typed.CreatedAt,
+		LastActivity: typed.LastActivity,
+	}
+}
+
+func systemActionsLarkAgentDisplayInfo(
+	availableAgents []telegram.AgentDisplayInfo,
+) []lark.AgentDisplayInfo {
+	result := make([]lark.AgentDisplayInfo, 0, len(availableAgents))
+	for _, agentInfo := range availableAgents {
+		result = append(result, lark.AgentDisplayInfo{
+			Type:  agentInfo.Type,
+			Emoji: agentInfo.Emoji,
+			Name:  agentInfo.Name,
+		})
+	}
+
+	return result
+}
+
+func systemActionsDingTalkAgentDisplayInfo(
+	availableAgents []telegram.AgentDisplayInfo,
+) []dingtalk.AgentDisplayInfo {
+	result := make([]dingtalk.AgentDisplayInfo, 0, len(availableAgents))
+	for _, agentInfo := range availableAgents {
+		result = append(result, dingtalk.AgentDisplayInfo{
+			Type:  string(agentInfo.Type),
+			Emoji: agentInfo.Emoji,
+			Name:  agentInfo.Name,
+		})
+	}
+
+	return result
+}
+
+func systemActionsChannelAgentTypePointer(
+	value channels.ChannelAgentType,
+) *channels.ChannelAgentType {
+	cloned := value
+	return &cloned
 }
 
 func systemActionsDefaultModelKey(platform channels.PluginType) string {

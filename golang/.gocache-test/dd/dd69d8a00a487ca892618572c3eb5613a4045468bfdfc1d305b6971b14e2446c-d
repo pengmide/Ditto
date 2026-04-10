@@ -1,0 +1,4 @@
+./apiRoutes.go
+./authRoutes.go
+./staticRoutes.go
+./weixinLoginRoutes.go

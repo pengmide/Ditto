@@ -16,6 +16,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	commonadapter "ditto-golang/src/common/adapter"
+	processtask "ditto-golang/src/process/task"
+	processutils "ditto-golang/src/process/utils"
 )
 
 const conversationBridgeSlashCommandsTimeout = 30 * time.Second
@@ -331,6 +335,13 @@ var (
 	conversationBridgeRuntime   ConversationBridgeRuntime
 )
 
+func init() {
+	RegisterConversationBridgeRuntime(conversationBridgeBuildDefaultRuntime())
+	processutils.RegisterInitBridgeStandaloneConversationBridge(func(conversationService any, workerTaskManager any) {
+		InitConversationBridge(conversationService, workerTaskManager)
+	})
+}
+
 // RegisterConversationBridgeRuntime wires the runtime dependencies used by this file.
 func RegisterConversationBridgeRuntime(runtime ConversationBridgeRuntime) {
 	conversationBridgeRuntimeMu.Lock()
@@ -343,6 +354,278 @@ func currentConversationBridgeRuntime() ConversationBridgeRuntime {
 	defer conversationBridgeRuntimeMu.RUnlock()
 
 	return conversationBridgeRuntime
+}
+
+func conversationBridgeBuildDefaultRuntime() ConversationBridgeRuntime {
+	return ConversationBridgeRuntime{
+		RegisterOpenclawGetRuntimeProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeOpenclawRuntimeRequest,
+			ConversationBridgeResponse[ConversationBridgeOpenclawRuntimeResponse],
+		](
+			commonadapter.OpenclawConversation.GetRuntime,
+		),
+		RegisterConversationCreateProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeCreateParams,
+			ConversationBridgeConversation,
+		](
+			commonadapter.Conversation.Create,
+		),
+		RegisterConversationReloadContextProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeConversationIDRequest,
+			ConversationBridgeResponse[struct{}],
+		](
+			commonadapter.Conversation.ReloadContext,
+		),
+		RegisterConversationGetAssociateProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeConversationIDRequest,
+			[]ConversationBridgeConversation,
+		](
+			commonadapter.Conversation.GetAssociateConversation,
+		),
+		RegisterConversationListByCronJobProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeCronJobRequest,
+			[]ConversationBridgeConversation,
+		](
+			commonadapter.Conversation.ListByCronJob,
+		),
+		RegisterConversationCreateWithConversationProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeCreateWithConversationRequest,
+			ConversationBridgeConversation,
+		](
+			commonadapter.Conversation.CreateWithConversation,
+		),
+		RegisterConversationRemoveProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeGetRequest,
+			bool,
+		](
+			commonadapter.Conversation.Remove,
+		),
+		RegisterConversationUpdateProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeUpdateRequest,
+			bool,
+		](
+			commonadapter.Conversation.Update,
+		),
+		RegisterConversationWarmupProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeConversationIDRequest,
+			struct{},
+		](
+			commonadapter.Conversation.Warmup,
+		),
+		RegisterConversationResetProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeResetRequest,
+			struct{},
+		](
+			commonadapter.Conversation.Reset,
+		),
+		RegisterConversationGetProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeGetRequest,
+			ConversationBridgeConversation,
+		](
+			commonadapter.Conversation.Get,
+		),
+		RegisterConversationGetWorkspaceProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeWorkspaceRequest,
+			[]ConversationBridgeDirOrFile,
+		](
+			commonadapter.Conversation.GetWorkspace,
+		),
+		RegisterConversationStopProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeConversationIDRequest,
+			ConversationBridgeResponse[struct{}],
+		](
+			commonadapter.Conversation.Stop,
+		),
+		RegisterConversationGetSlashCommandsProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeConversationIDRequest,
+			ConversationBridgeResponse[ConversationBridgeSlashCommandsData],
+		](
+			commonadapter.Conversation.GetSlashCommands,
+		),
+		RegisterConversationAskSideQuestionProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeAskSideQuestionRequest,
+			ConversationBridgeResponse[ConversationBridgeSideQuestionResult],
+		](
+			commonadapter.Conversation.AskSideQuestion,
+		),
+		RegisterConversationSendMessageProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeSendMessageRequest,
+			ConversationBridgeResponse[struct{}],
+		](
+			commonadapter.Conversation.SendMessage,
+		),
+		RegisterConversationConfirmationConfirmProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeConfirmationConfirmRequest,
+			ConversationBridgeResponse[struct{}],
+		](
+			commonadapter.Conversation.Confirmation.Confirm,
+		),
+		RegisterConversationConfirmationListProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeConfirmationListRequest,
+			[]any,
+		](
+			commonadapter.Conversation.Confirmation.List,
+		),
+		RegisterConversationApprovalCheckProvider: conversationBridgeWrapAdapterProvider[
+			ConversationBridgeApprovalCheckRequest,
+			bool,
+		](
+			commonadapter.Conversation.Approval.Check,
+		),
+		EmitConversationListChanged: func(payload ConversationBridgeListChangedEvent) error {
+			event, err := conversationBridgeConvertValue[commonadapter.IConversationListChangedEvent](payload)
+			if err != nil {
+				return err
+			}
+
+			return commonadapter.Conversation.ListChanged.Emit(event)
+		},
+		InvokeResponseSearchWorkspace: func(payload ConversationBridgeSearchResult) error {
+			request, err := conversationBridgeConvertValue[struct {
+				File  int                       `json:"file"`
+				Dir   int                       `json:"dir"`
+				Match *commonadapter.IDirOrFile `json:"match,omitempty"`
+			}](payload)
+			if err != nil {
+				return err
+			}
+
+			_, err = commonadapter.Conversation.ResponseSearchWorkSpace.Invoke(request)
+			return err
+		},
+		GetProcessChatHistory: func() ([]ConversationBridgeConversation, error) {
+			history, err := processutils.ProcessChat.Get("chat.history")
+			if err != nil {
+				return nil, err
+			}
+
+			return conversationBridgeToConversationSlice(history), nil
+		},
+		ReadDirectoryRecursive: func(path string, options ConversationBridgeReadDirectoryOptions) (ConversationBridgeDirOrFile, error) {
+			resolved, err := processutils.ReadDirectoryRecursive(path, &processutils.ReadDirectoryRecursiveOptions{
+				Root:            options.Root,
+				AbortController: options.AbortController,
+				FileService:     conversationBridgeFileService(options.FileService),
+				MaxDepth:        options.MaxDepth,
+				Search:          conversationBridgeSearchOptions(options.Search),
+			})
+			if err != nil {
+				return nil, err
+			}
+
+			return conversationBridgeConvertValue[ConversationBridgeDirOrFile](resolved)
+		},
+		CopyFilesToDirectory: func(dir string, files []string, skipCleanup bool, cacheDir *string) ([]string, error) {
+			return processutils.CopyFilesToDirectory(dir, files, skipCleanup, cacheDir), nil
+		},
+		PrepareFirstMessage: func(content string, config ConversationBridgeFirstMessageConfig) (string, error) {
+			return processtask.PrepareFirstMessage(content, processtask.FirstMessageConfig{
+				EnabledSkills: append([]string(nil), config.EnabledSkills...),
+			}), nil
+		},
+		GetSkillsDir:            processutils.GetSkillsDir,
+		GetBuiltinSkillsCopyDir: processutils.GetBuiltinSkillsCopyDir,
+		GetSystemCacheDir: func() string {
+			return processutils.GetSystemDir().CacheDir
+		},
+		GetProcessConfigBool: func(key string) (bool, error) {
+			value, err := processutils.ProcessConfig.Get(key)
+			if err != nil {
+				return false, err
+			}
+
+			return conversationBridgeConvertValue[bool](value)
+		},
+		ComputeOpenClawIdentityHash: func(workspace *string) (*string, error) {
+			return processutils.ComputeOpenClawIdentityHash(workspace), nil
+		},
+	}
+}
+
+func conversationBridgeWrapAdapterProvider[BridgeRequest any, BridgeResponse any, AdapterRequest any, AdapterResponse any](
+	provider commonadapter.IPCBridgeProvider[AdapterResponse, AdapterRequest],
+) conversationBridgeProviderRegistration[BridgeRequest, BridgeResponse] {
+	return func(handler func(BridgeRequest) (BridgeResponse, error)) error {
+		provider.Provider(func(request AdapterRequest) (AdapterResponse, error) {
+			var zero AdapterResponse
+
+			bridgeRequest, err := conversationBridgeConvertValue[BridgeRequest](request)
+			if err != nil {
+				return zero, err
+			}
+
+			bridgeResponse, err := handler(bridgeRequest)
+			if err != nil {
+				return zero, err
+			}
+
+			return conversationBridgeConvertValue[AdapterResponse](bridgeResponse)
+		})
+
+		return nil
+	}
+}
+
+func conversationBridgeConvertValue[Target any](value any) (Target, error) {
+	var zero Target
+
+	if value == nil {
+		return zero, nil
+	}
+
+	if typed, ok := value.(Target); ok {
+		return typed, nil
+	}
+
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return zero, err
+	}
+
+	if err := json.Unmarshal(encoded, &zero); err != nil {
+		return zero, err
+	}
+
+	return zero, nil
+}
+
+func conversationBridgeFileService(value any) processutils.ReadDirectoryRecursiveFileService {
+	if value == nil {
+		return nil
+	}
+
+	service, ok := value.(processutils.ReadDirectoryRecursiveFileService)
+	if !ok {
+		return nil
+	}
+
+	return service
+}
+
+func conversationBridgeSearchOptions(
+	options *ConversationBridgeSearchOptions,
+) *processutils.ReadDirectoryRecursiveSearchOptions {
+	if options == nil {
+		return nil
+	}
+
+	return &processutils.ReadDirectoryRecursiveSearchOptions{
+		Text: options.Text,
+		OnProcess: func(result processutils.ReadDirectoryRecursiveSearchResult) {
+			if options.OnProcess == nil {
+				return
+			}
+
+			payload := ConversationBridgeSearchResult{
+				File: result.File,
+				Dir:  result.Dir,
+			}
+			if converted, err := conversationBridgeConvertValue[ConversationBridgeDirOrFile](result.Match); err == nil {
+				payload.Match = converted
+			}
+			options.OnProcess(payload)
+		},
+	}
 }
 
 // InitConversationBridge mirrors src/process/bridge/conversationBridge.ts
@@ -643,10 +926,7 @@ func conversationBridgeHandleCreate(
 		return nil, nil
 	}
 
-	createParams := conversationBridgeCloneMap(request.Raw)
-	if createParams == nil {
-		createParams = ConversationBridgeConversation{}
-	}
+	createParams := conversationBridgeCreateParamsPayload(request)
 
 	if request.Type == "codex" {
 		createParams["type"] = "acp"
@@ -675,6 +955,31 @@ func conversationBridgeHandleCreate(
 	conversationBridgeRefreshTrayMenuSafely()
 
 	return conversation, nil
+}
+
+func conversationBridgeCreateParamsPayload(request ConversationBridgeCreateParams) ConversationBridgeConversation {
+	createParams := conversationBridgeCloneMap(request.Raw)
+	if createParams == nil {
+		createParams = ConversationBridgeConversation{}
+	}
+
+	if _, exists := createParams["type"]; !exists && request.Type != "" {
+		createParams["type"] = request.Type
+	}
+	if _, exists := createParams["id"]; !exists && request.ID != nil && *request.ID != "" {
+		createParams["id"] = *request.ID
+	}
+	if _, exists := createParams["name"]; !exists && request.Name != nil && *request.Name != "" {
+		createParams["name"] = *request.Name
+	}
+	if _, exists := createParams["model"]; !exists && request.Model != nil {
+		createParams["model"] = conversationBridgeCloneMap(request.Model)
+	}
+	if _, exists := createParams["extra"]; !exists && request.Extra != nil {
+		createParams["extra"] = conversationBridgeCloneMap(request.Extra)
+	}
+
+	return createParams
 }
 
 func conversationBridgeHandleReloadContext(

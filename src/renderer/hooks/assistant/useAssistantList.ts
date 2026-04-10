@@ -20,6 +20,9 @@ export const useAssistantList = () => {
   const [assistants, setAssistants] = useState<AssistantListItem[]>([]);
   const [activeAssistantId, setActiveAssistantId] = useState<string | null>(null);
   const localeKey = resolveLocaleKey(i18n.language);
+  const safeArray = useCallback(<T>(value: unknown): T[] => {
+    return Array.isArray(value) ? (value as T[]) : [];
+  }, []);
 
   // Load extension-contributed assistants for Settings > Assistants list
   const { data: extensionAssistants } = useSWR('extensions.assistants', () =>
@@ -27,8 +30,8 @@ export const useAssistantList = () => {
   );
 
   const normalizedExtAssistants = React.useMemo<AssistantListItem[]>(
-    () => normalizeExtensionAssistants(extensionAssistants || []),
-    [extensionAssistants]
+    () => normalizeExtensionAssistants(safeArray<Record<string, unknown>>(extensionAssistants)),
+    [extensionAssistants, safeArray]
   );
 
   const isExtensionAssistant = useCallback(
@@ -41,7 +44,7 @@ export const useAssistantList = () => {
   const loadAssistants = useCallback(async () => {
     try {
       // Read stored assistants from config (includes builtin and user-defined)
-      const localAgents: AssistantListItem[] = (await ConfigStorage.get('acp.customAgents')) || [];
+      const localAgents = safeArray<AssistantListItem>(await ConfigStorage.get('acp.customAgents'));
 
       const mergedAgents = [...localAgents];
       for (const extAssistant of normalizedExtAssistants) {
@@ -60,7 +63,7 @@ export const useAssistantList = () => {
     } catch (error) {
       console.error('Failed to load assistant presets:', error);
     }
-  }, [normalizedExtAssistants, sortAssistants]);
+  }, [normalizedExtAssistants, safeArray, sortAssistants]);
 
   useEffect(() => {
     void loadAssistants();

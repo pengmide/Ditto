@@ -17,6 +17,7 @@ import (
 
 	adapter "ditto-golang/src/common/adapter"
 	channels "ditto-golang/src/process/channels"
+	database "ditto-golang/src/process/services/database"
 )
 
 // PluginConstructor mirrors the TS constructor registry type.
@@ -544,7 +545,12 @@ func pluginManagerSafeGetDatabase() (_ any, err error) {
 }
 
 func pluginManagerGetDatabase() any {
-	panic(pluginManagerTodo("wire process/services/database.GetDatabase()"))
+	currentDatabase, err := database.GetDatabase()
+	if err != nil {
+		panic(err)
+	}
+
+	return currentDatabase
 }
 
 func pluginManagerEmitPluginStatusChanged(pluginID string, status channels.ChannelPluginStatus) error {

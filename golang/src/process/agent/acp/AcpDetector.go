@@ -45,6 +45,12 @@ type DetectedAgent struct {
 	ExtensionName   string              `json:"extensionName,omitempty"`
 }
 
+func init() {
+	processutils.RegisterInitBridgeStandaloneAcpDetectorInitializer(func() {
+		AcpDetectorInstance.Initialize()
+	})
+}
+
 // AcpDetector detects ACP-capable agents once during startup and caches them globally.
 type AcpDetector struct {
 	mu             sync.RWMutex

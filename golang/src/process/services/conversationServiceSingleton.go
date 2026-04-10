@@ -7,6 +7,7 @@
 package services
 
 import database "ditto-golang/src/process/services/database"
+import processutils "ditto-golang/src/process/utils"
 
 /**
  * Singleton ConversationServiceImpl wired with a SqliteConversationRepository.
@@ -29,6 +30,14 @@ var (
 
 func init() {
 	ConversationServiceSingleton, ConversationServiceSingletonInitError = newConversationServiceSingleton()
+	processutils.RegisterInitBridgeStandaloneConversationServiceFactory(func(repo any) any {
+		typed, ok := repo.(database.IConversationRepository)
+		if !ok || typed == nil {
+			return nil
+		}
+
+		return NewConversationServiceImpl(typed)
+	})
 }
 
 func newConversationServiceSingleton() (IConversationService, error) {

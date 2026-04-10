@@ -58,6 +58,28 @@ type UseGuidAgentSelectionOptions = {
   localeKey: string;
 };
 
+type RemoteAgentListItem = {
+  id: string;
+  name: string;
+  avatar?: string;
+};
+
+const ensureRemoteAgentArray = (value: unknown): RemoteAgentListItem[] => {
+  const candidate = Array.isArray(value)
+    ? value
+    : typeof value === 'object' && value !== null && 'data' in value
+      ? value.data
+      : null;
+
+  if (!Array.isArray(candidate)) {
+    return [];
+  }
+
+  return candidate.filter((item): item is RemoteAgentListItem => {
+    return typeof item === 'object' && item !== null && 'id' in item && 'name' in item;
+  });
+};
+
 /**
  * Hook that manages agent selection, availability, and preset assistant logic.
  */
@@ -188,17 +210,18 @@ export const useGuidAgentSelection = ({
 
   // Fetch remote agents from DB and merge into available agents
   const { data: remoteAgentsData } = useSWR('remote-agents.list', () => ipcBridge.remoteAgent.list.invoke());
+  const remoteAgents = useMemo(() => ensureRemoteAgentArray(remoteAgentsData), [remoteAgentsData]);
 
   useEffect(() => {
     if (!availableAgentsData) return;
-    const remoteAsAvailable: AvailableAgent[] = (remoteAgentsData || []).map((ra) => ({
+    const remoteAsAvailable: AvailableAgent[] = remoteAgents.map((ra) => ({
       backend: 'remote' as AcpBackend,
       name: ra.name,
       customAgentId: ra.id,
       avatar: ra.avatar,
     }));
     setAvailableAgents([...availableAgentsData, ...remoteAsAvailable]);
-  }, [availableAgentsData, remoteAgentsData]);
+  }, [availableAgentsData, remoteAgents]);
 
   // Load last selected agent
   useEffect(() => {

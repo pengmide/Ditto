@@ -573,9 +573,12 @@ func (executor *ActionExecutor) handleChatMessage(
 		context.ConversationID != "" &&
 		lastMessage != nil &&
 		lastMessage.Text != nil {
-		// TODO(refactor-go): This direct utility call depends on the Go mirror of
-		// process/channels/utils/channelSendProtocol.ts, which may still be empty.
-		finalized, _ = channelutils.ResolveChannelSendProtocol(*lastMessage.Text, context.ConversationID)
+		workspace, workspaceErr := actionExecutorResolveConversationWorkspace(context.ConversationID)
+		if workspaceErr != nil {
+			log.Printf("[ActionExecutor] Failed to resolve conversation workspace: %v", workspaceErr)
+		}
+
+		finalized, _ = channelutils.ResolveChannelSendProtocol(*lastMessage.Text, workspace)
 	}
 
 	finalText := ""
@@ -704,12 +707,22 @@ func getToolConfirmationMarkup(
 	description string,
 ) any {
 	if platform == channels.PluginTypeLark {
-		return lark.CreateToolConfirmationCard(callID, title, description, options)
+		return lark.CreateToolConfirmationCard(
+			callID,
+			title,
+			description,
+			actionExecutorLarkToolOptions(options),
+		)
 	}
 	if platform == channels.PluginTypeDingTalk {
-		return dingtalk.CreateToolConfirmationCard(callID, title, description, options)
+		return dingtalk.CreateToolConfirmationCard(
+			callID,
+			title,
+			description,
+			actionExecutorDingTalkToolOptions(options),
+		)
 	}
-	return telegram.CreateToolConfirmationKeyboard(callID, options)
+	return telegram.CreateToolConfirmationKeyboard(callID, actionExecutorTelegramToolOptions(options))
 }
 
 func getErrorRecoveryMarkup(platform channels.PluginType, errorMessage string) any {
@@ -729,11 +742,11 @@ func formatTextForPlatform(text string, platform channels.PluginType) string {
 	case channels.PluginTypeDingTalk:
 		return dingtalk.ConvertHtmlToDingTalkMarkdown(text)
 	case channels.PluginTypeTelegram:
-		return telegram.MarkdownToTelegramHtml(text)
+		return telegram.MarkdownToTelegramHTML(text)
 	case channels.PluginTypeWeixin:
 		return weixin.StripHtml(text)
 	default:
-		return telegram.EscapeHtml(text)
+		return telegram.EscapeHTML(text)
 	}
 }
 
@@ -775,33 +788,75 @@ func getConfirmationPrompt(details any) string {
 	case "edit":
 		return fmt.Sprintf(
 			"📝 <b>Edit File Confirmation</b>\nFile: <code>%s</code>\n\nAllow editing this file?",
-			telegram.EscapeHtml(actionExecutorFirstNonEmpty(actionExecutorLookupString(details, "fileName", "FileName"), "Unknown file")),
+			telegram.EscapeHTML(actionExecutorFirstNonEmpty(actionExecutorLookupString(details, "fileName", "FileName"), "Unknown file")),
 		)
 	case "exec":
 		return fmt.Sprintf(
 			"⚡ <b>Execute Command Confirmation</b>\nCommand: <code>%s</code>\n\nAllow executing this command?",
-			telegram.EscapeHtml(actionExecutorFirstNonEmpty(actionExecutorLookupString(details, "command", "Command"), "Unknown command")),
+			telegram.EscapeHTML(actionExecutorFirstNonEmpty(actionExecutorLookupString(details, "command", "Command"), "Unknown command")),
 		)
 	case "mcp":
 		return fmt.Sprintf(
 			"🔧 <b>MCP Tool Confirmation</b>\nTool: <code>%s</code>\nServer: <code>%s</code>\n\nAllow calling this tool?",
-			telegram.EscapeHtml(
+			telegram.EscapeHTML(
 				actionExecutorFirstNonEmpty(
 					actionExecutorLookupString(details, "toolDisplayName", "ToolDisplayName"),
 					actionExecutorLookupString(details, "toolName", "ToolName"),
 					"Unknown tool",
 				),
 			),
-			telegram.EscapeHtml(actionExecutorFirstNonEmpty(actionExecutorLookupString(details, "serverName", "ServerName"), "Unknown server")),
+			telegram.EscapeHTML(actionExecutorFirstNonEmpty(actionExecutorLookupString(details, "serverName", "ServerName"), "Unknown server")),
 		)
 	case "info":
 		return fmt.Sprintf(
 			"ℹ️ <b>Information Confirmation</b>\n%s\n\nContinue?",
-			telegram.EscapeHtml(actionExecutorLookupString(details, "prompt", "Prompt")),
+			telegram.EscapeHTML(actionExecutorLookupString(details, "prompt", "Prompt")),
 		)
 	default:
 		return "Please confirm the operation"
 	}
+}
+
+func actionExecutorLarkToolOptions(
+	options []commonchat.IConfirmationOption[string],
+) []lark.ToolOption {
+	result := make([]lark.ToolOption, 0, len(options))
+	for _, option := range options {
+		result = append(result, lark.ToolOption{
+			Label: option.Label,
+			Value: option.Value,
+		})
+	}
+
+	return result
+}
+
+func actionExecutorDingTalkToolOptions(
+	options []commonchat.IConfirmationOption[string],
+) []dingtalk.ToolOption {
+	result := make([]dingtalk.ToolOption, 0, len(options))
+	for _, option := range options {
+		result = append(result, dingtalk.ToolOption{
+			Label: option.Label,
+			Value: option.Value,
+		})
+	}
+
+	return result
+}
+
+func actionExecutorTelegramToolOptions(
+	options []commonchat.IConfirmationOption[string],
+) []telegram.ToolConfirmationOption {
+	result := make([]telegram.ToolConfirmationOption, 0, len(options))
+	for _, option := range options {
+		result = append(result, telegram.ToolConfirmationOption{
+			Label: option.Label,
+			Value: option.Value,
+		})
+	}
+
+	return result
 }
 
 func convertTMessageToOutgoing(
@@ -1172,6 +1227,36 @@ func actionExecutorLookupMediaActions(value any) []channels.ChannelMediaAction {
 	}
 
 	return mediaActions
+}
+
+func actionExecutorResolveConversationWorkspace(conversationID string) (string, error) {
+	if strings.TrimSpace(conversationID) == "" {
+		return "", nil
+	}
+
+	if services.ConversationServiceSingletonInitError != nil {
+		return "", services.ConversationServiceSingletonInitError
+	}
+	if services.ConversationServiceSingleton == nil {
+		return "", pluginManagerTodo("ConversationServiceSingleton is nil")
+	}
+
+	conversation, err := services.ConversationServiceSingleton.GetConversation(conversationID)
+	if err != nil {
+		return "", err
+	}
+
+	extra, found := pluginManagerLookupValueDetailed(conversation, "extra", "Extra")
+	if !found {
+		return "", nil
+	}
+
+	workspace := actionExecutorLookupOptionalStringValue(extra, "workspace", "Workspace")
+	if workspace == nil {
+		return "", nil
+	}
+
+	return *workspace, nil
 }
 
 func actionExecutorPlatformSource(platform channels.PluginType) string {

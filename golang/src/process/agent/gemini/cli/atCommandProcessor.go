@@ -61,24 +61,10 @@ type AtCommandPart struct {
 	Content string `json:"content"`
 }
 
-type IndividualToolCallDisplay struct {
-	CallID              string `json:"callId"`
-	Name                string `json:"name"`
-	Description         string `json:"description"`
-	Status              string `json:"status"`
-	ResultDisplay       any    `json:"resultDisplay,omitempty"`
-	ConfirmationDetails any    `json:"confirmationDetails,omitempty"`
-}
-
 type historyToolGroupItem struct {
 	Type  string                      `json:"type"`
 	Tools []IndividualToolCallDisplay `json:"tools"`
 }
-
-const (
-	ToolCallStatusSuccess = "Success"
-	ToolCallStatusError   = "Error"
-)
 
 type AtCommandIgnoreOptions struct {
 	RespectGitIgnore    bool `json:"respectGitIgnore"`

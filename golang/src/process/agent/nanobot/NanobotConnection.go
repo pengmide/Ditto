@@ -158,7 +158,7 @@ func (c *NanobotConnection) clearChild(expected *exec.Cmd) {
 
 func nanobotEnhancedEnv() (map[string]string, error) {
 	if nanobotGetEnhancedEnv == nil {
-		return nil, nanobotTodo("wire process/utils/shellEnv.getEnhancedEnv()")
+		return nil, nanobotConnectionTodo("wire process/utils/shellEnv.getEnhancedEnv()")
 	}
 	return nanobotGetEnhancedEnv(), nil
 }
@@ -175,7 +175,7 @@ func nanobotEnvList(env map[string]string) []string {
 	return result
 }
 
-func nanobotTodo(message string) error {
+func nanobotConnectionTodo(message string) error {
 	return fmt.Errorf("TODO(refactor-go): %s", message)
 }
 

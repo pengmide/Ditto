@@ -8,6 +8,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"reflect"
@@ -20,6 +21,7 @@ import (
 	channelcore "ditto-golang/src/process/channels/core"
 	channelpairing "ditto-golang/src/process/channels/pairing"
 	processextensions "ditto-golang/src/process/extensions"
+	processutils "ditto-golang/src/process/utils"
 )
 
 var _ = adapter.Channel
@@ -40,6 +42,12 @@ var channelBridgeBuiltinNames = map[string]string{
 	"slack":    "Slack",
 	"discord":  "Discord",
 	"weixin":   "WeChat",
+}
+
+func init() {
+	processutils.RegisterInitBridgeStandaloneChannelBridge(func(channelRepo any) {
+		InitChannelBridge(channelRepo)
+	})
 }
 
 type channelBridgeEnablePluginRequest struct {
@@ -576,9 +584,7 @@ func channelBridgeLoadRepoSlice[T any](channelRepo any, methodName string) ([]T,
 	}
 
 	if !channelBridgeResultSuccess(result) {
-		return nil, fmt.Errorf(
-			channelBridgeResultErrorMessage(result, methodName+" failed"),
-		)
+		return nil, errors.New(channelBridgeResultErrorMessage(result, methodName+" failed"))
 	}
 
 	payload := channelBridgeResultPayload(result)
@@ -601,9 +607,7 @@ func channelBridgeCallRepoVoid(channelRepo any, methodName string, args ...any) 
 	}
 
 	if !channelBridgeResultSuccess(result) {
-		return fmt.Errorf(
-			channelBridgeResultErrorMessage(result, methodName+" failed"),
-		)
+		return errors.New(channelBridgeResultErrorMessage(result, methodName+" failed"))
 	}
 
 	return nil

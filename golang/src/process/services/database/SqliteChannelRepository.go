@@ -56,11 +56,34 @@ func currentSqliteChannelRepositoryDatabase() (sqliteChannelRepositoryDatabase, 
 	return runtime.GetDatabase()
 }
 
+type sqliteChannelRepositoryDatabaseRuntime struct{}
+
+func (sqliteChannelRepositoryDatabaseRuntime) GetDatabase() (sqliteChannelRepositoryDatabase, error) {
+	database, err := GetDatabase()
+	if err != nil {
+		return nil, err
+	}
+
+	return database, nil
+}
+
 // SqliteChannelRepository mirrors the thin TS delegation wrapper around the
 // SQLite-backed channel queries.
 type SqliteChannelRepository struct{}
 
 var _ IChannelRepository = (*SqliteChannelRepository)(nil)
+
+// NewSqliteChannelRepository creates the process channel repository backed by
+// the shared database singleton.
+func NewSqliteChannelRepository() *SqliteChannelRepository {
+	return &SqliteChannelRepository{}
+}
+
+// RegisterSqliteChannelRepositoryDatabaseRuntime wires the process database
+// singleton into SqliteChannelRepository's runtime adapter.
+func RegisterSqliteChannelRepositoryDatabaseRuntime() {
+	RegisterSqliteChannelRepositoryRuntime(sqliteChannelRepositoryDatabaseRuntime{})
+}
 
 func (repository *SqliteChannelRepository) getDB() (sqliteChannelRepositoryDatabase, error) {
 	return currentSqliteChannelRepositoryDatabase()

@@ -1,0 +1,15 @@
+./configMigration.go
+./configureConsole.go
+./configureConsoleLog.go
+./index.go
+./initAgent.go
+./initBridgeStandalone.go
+./initStorage.go
+./mainLogger.go
+./message.go
+./openclawUtils.go
+./previewUtils.go
+./resetPasswordCLI.go
+./safeExec.go
+./shellEnv.go
+./utils.go

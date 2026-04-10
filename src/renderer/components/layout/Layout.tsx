@@ -116,11 +116,14 @@ const Layout: React.FC<{
         ConfigStorage.get('css.activeThemeId'),
         ConfigStorage.get('css.themes'),
       ]);
+      const savedCss = typeof savedCssRaw === 'string' ? savedCssRaw : '';
+      const resolvedActiveThemeId = typeof activeThemeId === 'string' ? activeThemeId : '';
+      const themeList = Array.isArray(savedThemes) ? (savedThemes as ICssTheme[]) : [];
 
       const decision = computeCssSyncDecision({
-        savedCss: savedCssRaw || '',
-        activeThemeId: activeThemeId || '',
-        savedThemes: (savedThemes || []) as ICssTheme[],
+        savedCss,
+        activeThemeId: resolvedActiveThemeId,
+        savedThemes: themeList,
         currentUiCss: customCss,
         lastUiCssUpdateAt: lastUiCssUpdateAtRef.current,
       });
@@ -133,8 +136,8 @@ const Layout: React.FC<{
 
       // If the active theme resolved to empty CSS and there IS a saved activeThemeId
       // (but it no longer matches any known theme), fall back to default and persist.
-      if (!effectiveCss && activeThemeId && activeThemeId !== 'default-theme') {
-        const defaultCss = resolveCssByActiveTheme('default-theme', (savedThemes || []) as ICssTheme[]);
+      if (!effectiveCss && resolvedActiveThemeId && resolvedActiveThemeId !== 'default-theme') {
+        const defaultCss = resolveCssByActiveTheme('default-theme', themeList);
         effectiveCss = defaultCss;
         // Persist the fallback so Layout doesn't keep retrying
         await Promise.all([

@@ -8,10 +8,8 @@ package channelutils
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 
@@ -131,8 +129,12 @@ func ExtractChannelSendProtocol(content string) ExtractChannelSendProtocolResult
 	}
 }
 
-// ResolveChannelSendProtocol resolves extracted media actions against the conversation workspace.
-func ResolveChannelSendProtocol(content string, conversationID string) (ResolveChannelSendProtocolResult, error) {
+// ResolveChannelSendProtocol resolves extracted media actions against a caller-provided workspace.
+//
+// The TypeScript source resolves the workspace from conversation ID internally.
+// The Go mirror intentionally accepts the workspace directly to keep this
+// utility package free of database/runtime dependencies.
+func ResolveChannelSendProtocol(content string, workspace string) (ResolveChannelSendProtocolResult, error) {
 	extracted := ExtractChannelSendProtocol(content)
 	result := ResolveChannelSendProtocolResult{
 		VisibleText:  extracted.VisibleText,
@@ -143,10 +145,6 @@ func ResolveChannelSendProtocol(content string, conversationID string) (ResolveC
 		return result, nil
 	}
 
-	workspace, err := resolveChannelSendProtocolWorkspace(conversationID)
-	if err != nil {
-		return result, err
-	}
 	if workspace == "" {
 		return result, nil
 	}
@@ -214,206 +212,6 @@ func ResolveChannelSendProtocol(content string, conversationID string) (ResolveC
 
 	result.MediaActions = mediaActions
 	return result, nil
-}
-
-func resolveChannelSendProtocolWorkspace(conversationID string) (string, error) {
-	database, err := channelSendProtocolSafeGetDatabase()
-	if err != nil {
-		return "", err
-	}
-
-	result, err := channelSendProtocolCallMethod(database, "GetConversation", conversationID)
-	if err != nil {
-		return "", err
-	}
-
-	if !channelSendProtocolResultSuccess(result) {
-		return "", nil
-	}
-
-	data := channelSendProtocolLookupValue(result, "data", "Data")
-	extra := channelSendProtocolLookupValue(data, "extra", "Extra")
-	return channelSendProtocolLookupString(extra, "workspace", "Workspace"), nil
-}
-
-func channelSendProtocolSafeGetDatabase() (_ any, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = channelSendProtocolRecoveredError(recovered)
-		}
-	}()
-
-	database := channelSendProtocolGetDatabase()
-	if channelSendProtocolIsNil(database) {
-		return nil, channelSendProtocolTodo("process/services/database.GetDatabase() returned <nil>")
-	}
-
-	return database, nil
-}
-
-func channelSendProtocolGetDatabase() any {
-	panic(channelSendProtocolTodo("wire process/services/database.GetDatabase()"))
-}
-
-func channelSendProtocolCallMethod(target any, methodName string, args ...any) (any, error) {
-	if channelSendProtocolIsNil(target) {
-		return nil, channelSendProtocolTodo("cannot call database.%s() on <nil>", methodName)
-	}
-
-	targetValue := reflect.ValueOf(target)
-	method := targetValue.MethodByName(methodName)
-	if !method.IsValid() {
-		return nil, channelSendProtocolTodo("wire database.%s()", methodName)
-	}
-
-	if method.Type().NumIn() != len(args) {
-		return nil, channelSendProtocolTodo(
-			"database.%s expects %d args, got %d",
-			methodName,
-			method.Type().NumIn(),
-			len(args),
-		)
-	}
-
-	callArgs := make([]reflect.Value, len(args))
-	for index, arg := range args {
-		paramType := method.Type().In(index)
-		if arg == nil {
-			callArgs[index] = reflect.Zero(paramType)
-			continue
-		}
-
-		argValue := reflect.ValueOf(arg)
-		if argValue.Type().AssignableTo(paramType) {
-			callArgs[index] = argValue
-			continue
-		}
-		if argValue.Type().ConvertibleTo(paramType) {
-			callArgs[index] = argValue.Convert(paramType)
-			continue
-		}
-
-		return nil, channelSendProtocolTodo(
-			"cannot pass %T to database.%s arg %d (%s)",
-			arg,
-			methodName,
-			index,
-			paramType,
-		)
-	}
-
-	results := method.Call(callArgs)
-	if len(results) == 0 {
-		return nil, nil
-	}
-
-	errorType := reflect.TypeOf((*error)(nil)).Elem()
-	lastResult := results[len(results)-1]
-	if lastResult.IsValid() && lastResult.Type().Implements(errorType) {
-		if !lastResult.IsNil() {
-			return nil, lastResult.Interface().(error)
-		}
-		if len(results) == 1 {
-			return nil, nil
-		}
-		return results[0].Interface(), nil
-	}
-
-	return results[0].Interface(), nil
-}
-
-func channelSendProtocolResultSuccess(value any) bool {
-	success := channelSendProtocolLookupValue(value, "success", "Success")
-	switch typed := success.(type) {
-	case bool:
-		return typed
-	default:
-		return false
-	}
-}
-
-func channelSendProtocolLookupString(value any, keys ...string) string {
-	lookup := channelSendProtocolLookupValue(value, keys...)
-	lookupValue := channelSendProtocolIndirect(reflect.ValueOf(lookup))
-	if !lookupValue.IsValid() || lookupValue.Kind() != reflect.String {
-		return ""
-	}
-
-	return lookupValue.String()
-}
-
-func channelSendProtocolLookupValue(value any, keys ...string) any {
-	lookupValue := channelSendProtocolIndirect(reflect.ValueOf(value))
-	if !lookupValue.IsValid() {
-		return nil
-	}
-
-	switch lookupValue.Kind() {
-	case reflect.Map:
-		for _, key := range keys {
-			mapValue := lookupValue.MapIndex(reflect.ValueOf(key))
-			if mapValue.IsValid() && mapValue.CanInterface() {
-				return mapValue.Interface()
-			}
-		}
-	case reflect.Struct:
-		lookupType := lookupValue.Type()
-		for _, key := range keys {
-			if field := lookupValue.FieldByName(key); field.IsValid() && field.CanInterface() {
-				return field.Interface()
-			}
-
-			for index := 0; index < lookupType.NumField(); index++ {
-				structField := lookupType.Field(index)
-				tag := strings.Split(structField.Tag.Get("json"), ",")[0]
-				if tag == key {
-					field := lookupValue.Field(index)
-					if field.IsValid() && field.CanInterface() {
-						return field.Interface()
-					}
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
-func channelSendProtocolRecoveredError(recovered any) error {
-	if err, ok := recovered.(error); ok {
-		return err
-	}
-
-	return fmt.Errorf("%v", recovered)
-}
-
-func channelSendProtocolIsNil(value any) bool {
-	if value == nil {
-		return true
-	}
-
-	reflectValue := reflect.ValueOf(value)
-	switch reflectValue.Kind() {
-	case reflect.Interface, reflect.Ptr, reflect.Map, reflect.Slice, reflect.Func:
-		return reflectValue.IsNil()
-	default:
-		return false
-	}
-}
-
-func channelSendProtocolIndirect(value reflect.Value) reflect.Value {
-	for value.IsValid() && (value.Kind() == reflect.Interface || value.Kind() == reflect.Ptr) {
-		if value.IsNil() {
-			return reflect.Value{}
-		}
-		value = value.Elem()
-	}
-
-	return value
-}
-
-func channelSendProtocolTodo(format string, args ...any) error {
-	return fmt.Errorf("TODO(refactor-go): "+format, args...)
 }
 
 func channelSendProtocolStringPtr(value string) *string {

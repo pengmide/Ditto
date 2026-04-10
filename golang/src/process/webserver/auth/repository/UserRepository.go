@@ -9,6 +9,8 @@ package repository
 import (
 	"errors"
 	"sync"
+
+	database "ditto-golang/src/process/services/database"
 )
 
 // TODO(refactor-go): Replace the temporary runtime abstractions below with the
@@ -96,6 +98,171 @@ type userRepositoryNamespace struct{}
 // UserRepository mirrors the exported TS repository object.
 var UserRepository = userRepositoryNamespace{}
 
+type userRepositoryDirectDatabase struct {
+	database *database.AionUIDatabase
+}
+
+func (adapter userRepositoryDirectDatabase) HasUsers() queryResult[bool] {
+	if adapter.database == nil {
+		return queryResult[bool]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.HasUsers()
+	return queryResult[bool]{
+		Success: result.Success,
+		Data:    result.Data,
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) GetSystemUser() *databaseUserRow {
+	if adapter.database == nil {
+		return nil
+	}
+
+	return mapDatabaseUserRow(adapter.database.GetSystemUser())
+}
+
+func (adapter userRepositoryDirectDatabase) SetSystemUserCredentials(username string, passwordHash string) {
+	if adapter.database == nil {
+		return
+	}
+
+	adapter.database.SetSystemUserCredentials(username, passwordHash)
+}
+
+func (adapter userRepositoryDirectDatabase) CreateUser(
+	username string,
+	email *string,
+	passwordHash string,
+) queryResult[databaseUserRow] {
+	if adapter.database == nil {
+		return queryResult[databaseUserRow]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.CreateUser(username, email, passwordHash)
+	return queryResult[databaseUserRow]{
+		Success: result.Success,
+		Data:    mapDatabaseUserRow(result.Data),
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) GetUserByUsername(username string) queryResult[databaseUserRow] {
+	if adapter.database == nil {
+		return queryResult[databaseUserRow]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.GetUserByUsername(username)
+	return queryResult[databaseUserRow]{
+		Success: result.Success,
+		Data:    mapDatabaseUserRow(result.Data),
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) GetUser(userID string) queryResult[databaseUserRow] {
+	if adapter.database == nil {
+		return queryResult[databaseUserRow]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.GetUser(userID)
+	return queryResult[databaseUserRow]{
+		Success: result.Success,
+		Data:    mapDatabaseUserRow(result.Data),
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) GetAllUsers() queryResult[[]databaseUserRow] {
+	if adapter.database == nil {
+		return queryResult[[]databaseUserRow]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.GetAllUsers()
+	rows := make([]databaseUserRow, 0)
+	if result.Data != nil {
+		rows = make([]databaseUserRow, 0, len(*result.Data))
+		for index := range *result.Data {
+			mapped := mapDatabaseUserRow(&(*result.Data)[index])
+			if mapped != nil {
+				rows = append(rows, *mapped)
+			}
+		}
+	}
+
+	return queryResult[[]databaseUserRow]{
+		Success: result.Success,
+		Data:    &rows,
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) GetUserCount() queryResult[int] {
+	if adapter.database == nil {
+		return queryResult[int]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.GetUserCount()
+	return queryResult[int]{
+		Success: result.Success,
+		Data:    result.Data,
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) UpdateUserPassword(userID string, passwordHash string) queryResult[bool] {
+	if adapter.database == nil {
+		return queryResult[bool]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.UpdateUserPassword(userID, passwordHash)
+	return queryResult[bool]{
+		Success: result.Success,
+		Data:    result.Data,
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) UpdateUserUsername(userID string, username string) queryResult[bool] {
+	if adapter.database == nil {
+		return queryResult[bool]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.UpdateUserUsername(userID, username)
+	return queryResult[bool]{
+		Success: result.Success,
+		Data:    result.Data,
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) UpdateUserLastLogin(userID string) queryResult[bool] {
+	if adapter.database == nil {
+		return queryResult[bool]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.UpdateUserLastLogin(userID)
+	return queryResult[bool]{
+		Success: result.Success,
+		Data:    result.Data,
+		Error:   result.Error,
+	}
+}
+
+func (adapter userRepositoryDirectDatabase) UpdateUserJwtSecret(userID string, jwtSecret string) queryResult[bool] {
+	if adapter.database == nil {
+		return queryResult[bool]{Success: false, Error: firstNonEmptyStringPtr(nil, "database unavailable")}
+	}
+
+	result := adapter.database.UpdateUserJWTSecret(userID, jwtSecret)
+	return queryResult[bool]{
+		Success: result.Success,
+		Data:    result.Data,
+		Error:   result.Error,
+	}
+}
+
 func unwrap[T any](result queryResult[T], errorMessage string) (*T, error) {
 	if !result.Success || result.Data == nil {
 		return nil, errors.New(firstNonEmptyString(result.Error, errorMessage))
@@ -120,15 +287,42 @@ func mapUser(row *databaseUserRow) *AuthUser {
 	}
 }
 
+func mapDatabaseUserRow(row *database.IUser) *databaseUserRow {
+	if row == nil {
+		return nil
+	}
+
+	return &databaseUserRow{
+		ID:           row.ID,
+		Username:     row.Username,
+		PasswordHash: row.PasswordHash,
+		JWTSecret:    row.JWTSecret,
+		CreatedAt:    row.CreatedAt,
+		UpdatedAt:    row.UpdatedAt,
+		LastLogin:    row.LastLogin,
+	}
+}
+
 func currentUserRepositoryDatabase() (UserRepositoryDatabase, error) {
 	runtime := currentUserRepositoryRuntime()
 	if runtime == nil {
-		return nil, errors.New(
-			"TODO(refactor-go): wire process/services/database/export.getDatabase runtime for UserRepository",
-		)
+		databaseInstance, err := database.GetDatabase()
+		if err != nil {
+			return nil, err
+		}
+
+		return userRepositoryDirectDatabase{database: databaseInstance}, nil
 	}
 
 	return runtime.GetDatabase()
+}
+
+func firstNonEmptyStringPtr(value *string, fallback string) *string {
+	if value != nil && *value != "" {
+		return value
+	}
+
+	return &fallback
 }
 
 // HasUsers mirrors UserRepository.hasUsers().

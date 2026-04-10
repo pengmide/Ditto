@@ -1,0 +1,4 @@
+./atCommandParser.go
+./chatLib.go
+./imageGenCore.go
+./sideQuestion.go

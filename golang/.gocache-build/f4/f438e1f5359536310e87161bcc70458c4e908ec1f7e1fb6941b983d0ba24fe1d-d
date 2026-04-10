@@ -1,0 +1,5 @@
+./ExtensionStorage.go
+./pathSafety.go
+./permissions.go
+./sandbox.go
+./sandboxWorker.go

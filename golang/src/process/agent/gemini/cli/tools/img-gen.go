@@ -23,62 +23,11 @@ import (
 // @office-ai/aioncli-core and imageGenCore exports once they are available in
 // this repository.
 
-type TProviderWithModel map[string]any
-
 type MessageBus any
-
-type ToolResultDisplay any
-
-type ToolCallConfirmationDetails any
-
-type ToolLocation struct{}
-
-type Kind string
-
-const KindOther Kind = "Other"
-
-type ToolErrorType string
-
-const (
-	ToolErrorTypeExecutionFailed ToolErrorType = "EXECUTION_FAILED"
-)
-
-type ToolResultError struct {
-	Message string         `json:"message"`
-	Type    *ToolErrorType `json:"type,omitempty"`
-}
-
-type ToolResult struct {
-	LLMContent    string            `json:"llmContent"`
-	ReturnDisplay ToolResultDisplay `json:"returnDisplay"`
-	Error         *ToolResultError  `json:"error,omitempty"`
-}
 
 type Config interface {
 	GetWorkingDir() string
 	GetMessageBus() MessageBus
-}
-
-type AbortSignal interface {
-	Aborted() bool
-}
-
-type BaseDeclarativeTool[TParams any, TResult any] struct {
-	name             string
-	displayName      string
-	description      string
-	kind             Kind
-	parameterSchema  any
-	messageBus       MessageBus
-	isOutputMarkdown bool
-	canUpdateOutput  bool
-}
-
-type BaseToolInvocation[TParams any, TResult any] struct {
-	params          TParams
-	messageBus      MessageBus
-	toolName        *string
-	toolDisplayName *string
 }
 
 type ImageGenerationExecutionResult struct {
@@ -91,7 +40,7 @@ type ImageGenerationExecutionResult struct {
 
 var imgGenExecuteImageGeneration = func(
 	params ImageGenerationToolParams,
-	imageGenerationModel TProviderWithModel,
+	imageGenerationModel any,
 	workspaceDir string,
 	proxy *string,
 	signal AbortSignal,
@@ -141,7 +90,7 @@ type ImageGenerationToolParams struct {
 type ImageGenerationTool struct {
 	BaseDeclarativeTool[ImageGenerationToolParams, ToolResult]
 	config               Config
-	imageGenerationModel TProviderWithModel
+	imageGenerationModel any
 	proxy                *string
 }
 
@@ -149,7 +98,7 @@ const ImageGenerationToolName = "aionui_image_generation"
 
 func NewImageGenerationTool(
 	config Config,
-	imageGenerationModel TProviderWithModel,
+	imageGenerationModel any,
 	proxy *string,
 ) *ImageGenerationTool {
 	var messageBus MessageBus
@@ -304,7 +253,7 @@ func (tool *ImageGenerationTool) Build(params ImageGenerationToolParams) (*Image
 type ImageGenerationInvocation struct {
 	BaseToolInvocation[ImageGenerationToolParams, ToolResult]
 	config               Config
-	imageGenerationModel TProviderWithModel
+	imageGenerationModel any
 	proxy                *string
 }
 
@@ -344,17 +293,19 @@ func (invocation *ImageGenerationInvocation) ToolLocations() []ToolLocation {
 	return []ToolLocation{}
 }
 
-func (invocation *ImageGenerationInvocation) ShouldConfirmExecute() (ToolCallConfirmationDetails, bool) {
-	return nil, false
+func (invocation *ImageGenerationInvocation) ShouldConfirmExecute(
+	_abortSignal AbortSignal,
+) (ToolCallConfirmationDetails, bool, error) {
+	return nil, false, nil
 }
 
 func (invocation *ImageGenerationInvocation) Execute(
 	signal AbortSignal,
 	updateOutput func(output string),
 ) (ToolResult, error) {
-	if signal != nil && signal.Aborted() {
+	if imgGenSignalAborted(signal) {
 		return ToolResult{
-			LLMContent:    "Image generation was cancelled by user before it could start.",
+			LlmContent:    "Image generation was cancelled by user before it could start.",
 			ReturnDisplay: "Operation cancelled by user.",
 		}, nil
 	}
@@ -378,7 +329,7 @@ func (invocation *ImageGenerationInvocation) Execute(
 	if err != nil {
 		errorType := ToolErrorTypeExecutionFailed
 		return ToolResult{
-			LLMContent:    err.Error(),
+			LlmContent:    err.Error(),
 			ReturnDisplay: err.Error(),
 			Error: &ToolResultError{
 				Message: err.Error(),
@@ -394,7 +345,7 @@ func (invocation *ImageGenerationInvocation) Execute(
 		}
 		errorType := ToolErrorTypeExecutionFailed
 		return ToolResult{
-			LLMContent:    result.Text,
+			LlmContent:    result.Text,
 			ReturnDisplay: result.Text,
 			Error: &ToolResultError{
 				Message: message,
@@ -405,7 +356,7 @@ func (invocation *ImageGenerationInvocation) Execute(
 
 	if result.ImagePath != nil && result.RelativeImagePath != nil {
 		return ToolResult{
-			LLMContent: result.Text,
+			LlmContent: result.Text,
 			ReturnDisplay: map[string]any{
 				"img_url":       *result.ImagePath,
 				"relative_path": *result.RelativeImagePath,
@@ -414,7 +365,7 @@ func (invocation *ImageGenerationInvocation) Execute(
 	}
 
 	return ToolResult{
-		LLMContent:    result.Text,
+		LlmContent:    result.Text,
 		ReturnDisplay: result.Text,
 	}, nil
 }
@@ -454,4 +405,20 @@ func stringPtr(value string) *string {
 
 func intToString(value int) string {
 	return strconv.Itoa(value)
+}
+
+func imgGenSignalAborted(signal AbortSignal) bool {
+	if signal == nil {
+		return false
+	}
+
+	type aborter interface {
+		Aborted() bool
+	}
+
+	if typedSignal, ok := signal.(aborter); ok {
+		return typedSignal.Aborted()
+	}
+
+	return false
 }

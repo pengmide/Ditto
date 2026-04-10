@@ -20,6 +20,32 @@ type UseCustomAgentsLoaderResult = {
   refreshCustomAgents: () => Promise<void>;
 };
 
+const ensureCustomAgentArray = (value: unknown): AcpBackendConfig[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.filter((agent): agent is AcpBackendConfig => {
+    return typeof agent === 'object' && agent !== null && 'id' in agent && typeof agent.id === 'string';
+  });
+};
+
+const ensureExtensionAssistantArray = (value: unknown): Record<string, unknown>[] => {
+  const candidate = Array.isArray(value)
+    ? value
+    : typeof value === 'object' && value !== null && 'data' in value
+      ? value.data
+      : null;
+
+  if (!Array.isArray(candidate)) {
+    return [];
+  }
+
+  return candidate.filter((assistant): assistant is Record<string, unknown> => {
+    return typeof assistant === 'object' && assistant !== null;
+  });
+};
+
 /**
  * Hook that loads custom agents from ConfigStorage and ipcBridge.
  * Handles both user-created custom agents and extension-contributed assistants.
@@ -42,7 +68,7 @@ export const useCustomAgentsLoader = ({
     ])
       .then(([agents, extAssistants]) => {
         if (!isActive) return;
-        const list = (agents || []).filter((agent: AcpBackendConfig) => {
+        const list = ensureCustomAgentArray(agents).filter((agent) => {
           // Keep preset assistants visible on Guid homepage even when ACP detection
           // has not produced custom IDs yet (startup race / transient detection failure).
           if (agent.isPreset) return true;
@@ -51,7 +77,7 @@ export const useCustomAgentsLoader = ({
 
         // Merge extension-contributed assistants (they are preset assistants that don't need
         // to be in availableCustomAgentIds because they use existing backends like gemini/claude)
-        for (const ext of extAssistants) {
+        for (const ext of ensureExtensionAssistantArray(extAssistants)) {
           const id = typeof ext.id === 'string' ? ext.id : '';
           if (!id || list.some((a) => a.id === id)) continue;
           list.push({

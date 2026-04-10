@@ -1,0 +1,8 @@
+./appConfig.go
+./index.go
+./platformAuthType.go
+./platformConstants.go
+./protocolDetector.go
+./urlValidation.go
+./utils.go
+./protocolDetector_test.go

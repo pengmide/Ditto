@@ -195,11 +195,20 @@ func (builder *ActivitySnapshotBuilder) Build() (commonadapter.IExtensionAgentAc
 }
 
 func (builder *ActivitySnapshotBuilder) getUserConversations() ([]any, error) {
-	result, err := activitySnapshotCallMethod(builder.repo, "GetUserConversations", nil, 0, 10000)
+	offset := 0
+	limit := 10000
+
+	result, err := activitySnapshotCallMethod(
+		builder.repo,
+		"GetUserConversations",
+		nil,
+		activitySnapshotIntPointer(offset),
+		activitySnapshotIntPointer(limit),
+	)
 	if err != nil {
-		// TODO(refactor-go): Remove this fallback once the canonical repository
-		// mirror exposes the same userID/page/pageSize signature as the TS source.
-		result, err = activitySnapshotCallMethod(builder.repo, "GetUserConversations", 0, 10000)
+		// Fallback for repositories that still expose the database-layer
+		// userID/page/pageSize signature.
+		result, err = activitySnapshotCallMethod(builder.repo, "GetUserConversations", nil, 0, 10000)
 		if err != nil {
 			return nil, err
 		}
@@ -811,6 +820,11 @@ func activitySnapshotTruncateString(value string, limit int) string {
 }
 
 func activitySnapshotStringPointer(value string) *string {
+	copied := value
+	return &copied
+}
+
+func activitySnapshotIntPointer(value int) *int {
 	copied := value
 	return &copied
 }

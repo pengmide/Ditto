@@ -176,7 +176,7 @@ func (tool *WebFetchTool) CreateInvocation(
 
 	return &WebFetchInvocation{
 		BaseToolInvocation: BaseToolInvocation[WebFetchToolParams, ToolResult]{
-			ParamsValue: params,
+			params: params,
 		},
 		geminiClient: tool.geminiClient,
 	}

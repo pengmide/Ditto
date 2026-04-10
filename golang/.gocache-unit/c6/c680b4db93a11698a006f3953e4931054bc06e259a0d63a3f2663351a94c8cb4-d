@@ -1,0 +1,6 @@
+./WeixinAdapter.go
+./WeixinLogin.go
+./WeixinMonitor.go
+./WeixinPlugin.go
+./WeixinTyping.go
+./index.go

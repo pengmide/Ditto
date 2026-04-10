@@ -12,6 +12,10 @@ import (
 
 	"ditto-golang/src/common/adapter"
 	"ditto-golang/src/common/platform"
+	_ "ditto-golang/src/process/bridge"
+	channelcore "ditto-golang/src/process/channels/core"
+	processextensions "ditto-golang/src/process/extensions"
+	_ "ditto-golang/src/process/services"
 	database "ditto-golang/src/process/services/database"
 	"ditto-golang/src/process/services/database/drivers"
 	processutils "ditto-golang/src/process/utils"
@@ -38,6 +42,7 @@ func configureStandaloneDatabaseRuntime() {
 		drivers.RegisterModerncSqliteRuntime()
 		drivers.RegisterCreateDriverRuntime(standaloneCreateDriverRuntime{})
 		database.RegisterSqliteConversationRepositoryDatabaseRuntime()
+		database.RegisterSqliteChannelRepositoryDatabaseRuntime()
 	})
 }
 
@@ -105,13 +110,11 @@ func (standaloneRuntime) InitStorage() error {
 }
 
 func (standaloneRuntime) InitializeExtensionRegistry() error {
-	log.Printf("[standalone] Skip ExtensionRegistry initialization during bootstrap")
-	return nil
+	return processextensions.GetInstance().Initialize()
 }
 
 func (standaloneRuntime) InitializeChannelManager() error {
-	log.Printf("[standalone] Skip ChannelManager initialization during bootstrap")
-	return nil
+	return channelcore.GetChannelManager().Initialize()
 }
 
 func (standaloneRuntime) ShutdownChannelManager() error {

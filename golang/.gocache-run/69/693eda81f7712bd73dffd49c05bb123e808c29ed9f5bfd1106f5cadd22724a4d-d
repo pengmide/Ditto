@@ -1,0 +1,7 @@
+./ConversationServiceImpl.go
+./IConversationService.go
+./WorkspaceSnapshotService.go
+./conversationServiceSingleton.go
+./geminiSubscription.go
+./openclawConflictDetector.go
+./previewHistoryService.go

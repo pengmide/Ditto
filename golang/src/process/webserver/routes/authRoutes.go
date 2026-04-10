@@ -9,6 +9,7 @@ package routes
 import (
 	"log"
 
+	processbridge "ditto-golang/src/process/bridge"
 	authmiddleware "ditto-golang/src/process/webserver/auth/middleware"
 	authrepository "ditto-golang/src/process/webserver/auth/repository"
 	authservice "ditto-golang/src/process/webserver/auth/service"
@@ -175,10 +176,7 @@ func getAuthRateLimiter() AuthRoutesRequestHandler {
 	if runtime.AuthRateLimiter != nil {
 		return runtime.AuthRateLimiter
 	}
-	// Use the predefined rate limiter from security middleware
-	return func(_ AuthRoutesRequest, _ AuthRoutesResponse, next AuthRoutesNextFunction) {
-		next(nil)
-	}
+	return wrapWebtypesMiddleware(webmiddleware.AuthRateLimiter.Handler)
 }
 
 // getAPIRateLimiter returns the API rate limiter handler.
@@ -187,10 +185,7 @@ func getAPIRateLimiter() AuthRoutesRequestHandler {
 	if runtime.APIRateLimiter != nil {
 		return runtime.APIRateLimiter
 	}
-	// Use the predefined rate limiter from security middleware
-	return func(_ AuthRoutesRequest, _ AuthRoutesResponse, next AuthRoutesNextFunction) {
-		next(nil)
-	}
+	return wrapWebtypesMiddleware(webmiddleware.APIRateLimiter.Handler)
 }
 
 // getAuthenticatedActionLimiter returns the authenticated action rate limiter handler.
@@ -199,10 +194,7 @@ func getAuthenticatedActionLimiter() AuthRoutesRequestHandler {
 	if runtime.AuthenticatedActionLimiter != nil {
 		return runtime.AuthenticatedActionLimiter
 	}
-	// Use the predefined rate limiter from security middleware
-	return func(_ AuthRoutesRequest, _ AuthRoutesResponse, next AuthRoutesNextFunction) {
-		next(nil)
-	}
+	return wrapWebtypesMiddleware(webmiddleware.AuthenticatedActionLimiter.Handler)
 }
 
 // getValidateLoginInput returns the login input validation middleware.
@@ -228,10 +220,20 @@ func getAuthenticateToken() AuthRoutesRequestHandler {
 // wrapWebtypesMiddleware adapts webtypes.RequestHandler to AuthRoutesRequestHandler.
 func wrapWebtypesMiddleware(handler webtypes.RequestHandler) AuthRoutesRequestHandler {
 	return func(req AuthRoutesRequest, res AuthRoutesResponse, next AuthRoutesNextFunction) {
-		// TODO(refactor-go): This adapter requires webtypes.Request/Response
-		// to be compatible with AuthRoutesRequest/Response interfaces.
-		// For now, we call next to allow the chain to continue.
-		next(nil)
+		requestProvider, requestOK := req.(interface {
+			WebtypesRequest() webtypes.Request
+		})
+		responseProvider, responseOK := res.(interface {
+			WebtypesResponse() webtypes.Response
+		})
+		if !requestOK || !responseOK {
+			next(nil)
+			return
+		}
+
+		handler(requestProvider.WebtypesRequest(), responseProvider.WebtypesResponse(), func(err error) {
+			next(err)
+		})
 	}
 }
 
@@ -242,18 +244,36 @@ func verifyQRTokenDirect(qrToken string, clientIP string) *QRLoginResult {
 	if runtime.VerifyQRTokenDirect != nil {
 		return runtime.VerifyQRTokenDirect(qrToken, clientIP)
 	}
-	// Return error if not implemented
-	return &QRLoginResult{
-		Success: false,
-		Msg:     "TODO(refactor-go): verifyQRTokenDirect not implemented",
+
+	var clientIPValue *string
+	if clientIP != "" {
+		clientIPValue = &clientIP
 	}
+
+	result := processbridge.VerifyQRTokenDirect(qrToken, clientIPValue)
+	response := &QRLoginResult{Success: result.Success}
+	if result.Msg != nil {
+		response.Msg = *result.Msg
+	}
+	if result.Data != nil {
+		response.Data = &QRLoginResultData{
+			SessionToken: result.Data.SessionToken,
+			Username:     result.Data.Username,
+		}
+	}
+	return response
 }
 
 // extractTokenFromRequest extracts the token from the request.
 func extractTokenFromRequest(req AuthRoutesRequest) *string {
-	// TODO(refactor-go): This should use TokenMiddleware.ExtractFromRequest
-	// once webtypes.Request interface is fully implemented.
-	return nil
+	requestProvider, ok := req.(interface {
+		WebtypesRequest() webtypes.Request
+	})
+	if !ok {
+		return nil
+	}
+
+	return authmiddleware.TokenMiddleware.ExtractToken(requestProvider.WebtypesRequest())
 }
 
 // runMiddlewareStack runs a stack of middleware handlers.
@@ -632,7 +652,7 @@ func RegisterAuthRoutes(app AuthRoutesApp) {
 			// 直接返回主 token，不再生成单独的 WebSocket token
 			res.JSON(map[string]any{
 				"success":   true,
-				"wsToken":   *sessionToken,                           // 复用主 token
+				"wsToken":   *sessionToken,                              // 复用主 token
 				"expiresIn": webconfig.AUTH_CONFIG.TOKEN.COOKIE_MAX_AGE, // 使用主 token 的过期时间
 			})
 		},

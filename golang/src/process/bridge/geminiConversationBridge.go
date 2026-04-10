@@ -11,8 +11,12 @@ import (
 	processTask "ditto-golang/src/process/task"
 )
 
+type geminiConversationBridgeWorkerTaskManager interface {
+	GetTask(id string) processTask.IAgentManager
+}
+
 // InitGeminiConversationBridge mirrors src/process/bridge/geminiConversationBridge.ts.
-func InitGeminiConversationBridge(workerTaskManager processTask.IWorkerTaskManagerContract) {
+func InitGeminiConversationBridge(workerTaskManager geminiConversationBridgeWorkerTaskManager) {
 	adapter.GeminiConversation.ConfirmMessage.Provider(func(
 		request adapter.IConfirmMessageParams,
 	) (adapter.IBridgeResponse[struct{}], error) {

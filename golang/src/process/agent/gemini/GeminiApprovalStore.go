@@ -111,8 +111,3 @@ func parseCommandTypes(commandType string) []string {
 
 	return commands
 }
-
-func stringPointer(value string) *string {
-	copied := value
-	return &copied
-}
